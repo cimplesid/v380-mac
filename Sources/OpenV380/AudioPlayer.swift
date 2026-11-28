@@ -51,6 +51,17 @@ enum ALaw {
     static func decode(_ bytes: [UInt8]) -> [Int16] { bytes.map { table[Int($0)] } }
 }
 
+enum MuLaw {
+    private static let table: [Int16] = (0..<256).map { i in
+        let u = ~UInt8(i)
+        let exponent = Int((u >> 4) & 0x07)
+        let magnitude = ((Int(u & 0x0F) << 3) + 0x84) << exponent
+        return Int16((u & 0x80) != 0 ? 0x84 - magnitude : magnitude - 0x84)
+    }
+
+    static func decode(_ bytes: [UInt8]) -> [Int16] { bytes.map { table[Int($0)] } }
+}
+
 /// Plays camera audio (8 kHz mono). While muted nothing is decoded and the audio engine is stopped.
 final class AudioPlayer {
     private let engine = AVAudioEngine()
@@ -105,7 +116,7 @@ final class AudioPlayer {
     }
 
     /// `frame.payload` is already decrypted by the protocol layer.
-    func enqueue(_ frame: MediaFrame, session: V380Session) {
+    func enqueue(_ frame: MediaFrame) {
         lock.lock()
         guard !_muted, !_suppressed, !noise, let codec = frame.audioCodec else { lock.unlock(); return }
         // Drop audio rather than fall ever further behind the picture on a slow link.
@@ -115,6 +126,8 @@ final class AudioPlayer {
         switch codec {
         case .alaw:
             samples = ALaw.decode(frame.payload)
+        case .mulaw:
+            samples = MuLaw.decode(frame.payload)
         case .pcm16:
             samples = frame.payload.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
         case .imaADPCM:

@@ -1,27 +1,99 @@
 import Foundation
 import V380
 
-// Usage: v380probe <deviceId> <password> [seconds=10] [out=probe.h26x] [--sd] [--talk]
-// --talk plays a short chime on the camera's speaker instead of recording video.
-let args = CommandLine.arguments
-guard args.count >= 3, let deviceId = UInt32(args[1]) else {
-    FileHandle.standardError.write("usage: v380probe <deviceId> <password> [seconds] [outfile] [--sd] [--talk]\n".data(using: .utf8)!)
+// Usage:
+//   v380probe <deviceId> <password> [seconds=10] [out=probe.h26x] [options]          V380 (cloud)
+//   v380probe --icsee <ip[:port]> <user> <password> [seconds] [out] [options]        iCSee / XMEye (LAN)
+// Options:
+//   --sd                 sub stream instead of main
+//   --talk               play a short chime on the camera's speaker instead of recording video
+//   --list YYYY-MM-DD    list SD-card recordings for that day
+//   --play YYYY-MM-DD    play the day's first recording into the output file
+//   --light on|off       switch the white light, then exit
+//   --ptz left|right|up|down   during live: move for 1 s, then stop
+let usage = """
+usage: v380probe <deviceId> <password> [seconds] [outfile] [--sd] [--talk] [--list|--play YYYY-MM-DD] [--light on|off]
+       v380probe --icsee <ip[:port]> <user> <password> [seconds] [outfile] [same options]
+
+"""
+var args = Array(CommandLine.arguments.dropFirst())
+
+func option(_ name: String) -> String? {
+    guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
+    let value = args[i + 1]
+    args.removeSubrange(i...(i + 1))
+    return value
+}
+func flag(_ name: String) -> Bool {
+    guard let i = args.firstIndex(of: name) else { return false }
+    args.remove(at: i)
+    return true
+}
+func fail(_ message: String) -> Never {
+    FileHandle.standardError.write(message.data(using: .utf8)!)
     exit(2)
 }
-let seconds = args.count > 3 ? Double(args[3]) ?? 10 : 10
-let outPath = args.count > 4 && !args[4].hasPrefix("--") ? args[4] : "probe.h26x"
-let config = CameraConfig(deviceId: deviceId, password: args[2], hd: !args.contains("--sd"))
 
-let session = V380Session(config: config)
+let listDay = option("--list"), playDay = option("--play"), light = option("--light"), ptz = option("--ptz")
+let sub = flag("--sd"), talkTest = flag("--talk"), icsee = flag("--icsee")
+
+var config: CameraConfig
+if icsee {
+    guard args.count >= 3 else { fail(usage) }
+    let parts = args[0].split(separator: ":")
+    config = CameraConfig(icseeHost: String(parts[0]), port: parts.count > 1 ? UInt16(parts[1]) ?? 34567 : 34567,
+                          username: args[1], password: args[2], hd: !sub)
+    args.removeFirst(3)
+} else {
+    guard args.count >= 2, let deviceId = UInt32(args[0]) else { fail(usage) }
+    config = CameraConfig(deviceId: deviceId, password: args[1], hd: !sub)
+    args.removeFirst(2)
+}
+let seconds = args.count > 0 ? Double(args[0]) ?? 10 : 10
+let outPath = args.count > 1 ? args[1] : "probe.h26x"
+
+let session = makeCameraSession(config)
 session.log = { print($0) }
 
-if args.contains("--talk") {
+func day(_ s: String) -> (Int, Int, Int) {
+    let p = s.split(separator: "-").compactMap { Int($0) }
+    guard p.count == 3 else { fail("dates are YYYY-MM-DD\n") }
+    return (p[0], p[1], p[2])
+}
+
+if let light {
+    do {
+        try session.authenticateAnywhere()
+        if config.kind == .v380 { _ = try session.startLive() } // V380 controls ride on the live socket
+        session.setLight(light == "on" ? .on : light == "off" ? .off : .auto)
+        Thread.sleep(forTimeInterval: 3)
+        print("[light] sent \(light)")
+    } catch { print("[error] \(error)"); exit(1) }
+    exit(0)
+}
+
+if let listDay {
+    do {
+        try session.authenticateAnywhere()
+        let (y, m, d) = day(listDay)
+        let list = try session.listRecordings(year: y, month: m, day: d)
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC"); f.dateFormat = "HH:mm:ss"
+        for s in list {
+            let t = { (v: UInt32) in f.string(from: Date(timeIntervalSince1970: TimeInterval(v))) }
+            print("\(t(s.start))-\(t(s.end)) \(s.kind.map { "\($0)" } ?? "type \(s.rawType)") \(s.fileName ?? "#\(s.id)")")
+        }
+        print("[list] \(list.count) recordings")
+    } catch { print("[error] \(error)"); exit(1) }
+    exit(0)
+}
+
+if talkTest {
     do {
         try session.authenticateAnywhere()
         let talk = try session.openTalk()
         print("[talk] channel open, sending 3 s of audio")
         // Alternating 660 Hz / 880 Hz, 0.5 s each, paced in real time like a microphone.
-        let block = V380TalkChannel.samplesPerBlock
+        let block = talk.samplesPerBlock
         let started = Date()
         var n = 0
         while n < 24000 {
@@ -56,15 +128,26 @@ DispatchQueue.global().asyncAfter(deadline: .now() + seconds + 12) { session.can
 do {
     let t0 = Date()
     try session.authenticateAnywhere()
-    print(String(format: "[time] auth %.2fs via relay %@", Date().timeIntervalSince(t0), session.relayIP))
-    let info = try session.startLive()
-    print(String(format: "[time] stream ready %.2fs  %dx%d", Date().timeIntervalSince(t0), info.width, info.height))
+    print(String(format: "[time] auth %.2fs", Date().timeIntervalSince(t0)))
+    if let playDay {
+        let (y, m, d) = day(playDay)
+        guard let first = try session.listRecordings(year: y, month: m, day: d).first else { fail("no recordings that day\n") }
+        _ = try session.startPlayback(first, from: first.start)
+    } else {
+        let info = try session.startLive()
+        print(String(format: "[time] stream ready %.2fs  %dx%d", Date().timeIntervalSince(t0), info.width, info.height))
+        if let ptz {
+            let d: PTZDirection = ["left": .left, "right": .right, "up": .up, "down": .down][ptz] ?? .left
+            DispatchQueue.global().asyncAfter(deadline: .now() + 1) { session.ptzMove(d) }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 2) { session.ptzStop(); print("[ptz] moved \(ptz) for 1 s") }
+        }
+    }
     var firstFrameLogged = false
-    try session.receiveFrames { frame in
+    let onFrame: (MediaFrame) -> Void = { frame in
         if frame.kind == .video {
             if !firstFrameLogged {
                 firstFrameLogged = true
-                print(String(format: "[time] first video frame %.2fs  head=%@", Date().timeIntervalSince(t0),
+                print(String(format: "[time] first video frame %.2fs  ts=%llu head=%@", Date().timeIntervalSince(t0), frame.timestamp,
                              frame.payload.prefix(8).map { String(format: "%02x", $0) }.joined()))
             }
             videoFrames += 1; if frame.isKeyFrame { keyFrames += 1 }
@@ -72,13 +155,15 @@ do {
             out.write(Data(frame.payload))
         } else {
             audioFrames += 1
-            if audioSample.isEmpty { audioSample = Array(frame.payload.prefix(24)); print("[audio] first len=\(frame.payload.count) head=\(audioSample.map { String(format: "%02x", $0) }.joined())") }
+            if audioSample.isEmpty { audioSample = Array(frame.payload.prefix(24)); print("[audio] first \(frame.audioCodec.map { "\($0)" } ?? "?") len=\(frame.payload.count) head=\(audioSample.map { String(format: "%02x", $0) }.joined())") }
         }
         if Date().timeIntervalSince(started) > seconds + 3 { session.cancel() }
     }
+    if playDay != nil { try session.receivePlayback(onFrame) } else { try session.receiveFrames(onFrame) }
 } catch {
     if videoFrames == 0 { print("[error] \(error)") }
 }
+if playDay != nil { session.stopPlayback() }
 session.close()
 try? out.close()
 print("[done] video=\(videoFrames) key=\(keyFrames) audio=\(audioFrames) bytes=\(bytes) -> \(outPath)")

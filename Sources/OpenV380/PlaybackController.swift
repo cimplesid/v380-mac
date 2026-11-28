@@ -57,7 +57,7 @@ final class PlaybackController: ObservableObject {
 
     private let lock = NSLock()
     private var generation = 0
-    private var session: V380Session?
+    private var session: CameraSession?
     private var activeQueue: FrameQueue?
     private var paused = false
     private var rebaseClock = false
@@ -86,7 +86,7 @@ final class PlaybackController: ObservableObject {
     /// Points playback at a camera. Switching to a different device drops the previous one's list and playback.
     func setCamera(_ newConfig: CameraConfig?) {
         guard newConfig != config else { return }
-        let sameDevice = newConfig?.deviceId == config?.deviceId
+        let sameDevice = newConfig?.deviceKey == config?.deviceKey
         config = newConfig
         guard !sameDevice else { return }
         stop()
@@ -120,7 +120,7 @@ final class PlaybackController: ObservableObject {
             var result: Result<[RecordingSegment], Error> = .success([])
             // The camera's Wi-Fi drops connections now and then; a couple of quick retries hide that.
             for attempt in 1...3 {
-                let s = V380Session(config: config)
+                let s = makeCameraSession(config)
                 s.log = { Diag.log("rec \($0)") }
                 do {
                     try s.authenticateAnywhere()
@@ -286,7 +286,7 @@ final class PlaybackController: ObservableObject {
         var day = cal.startOfDay(for: fromDay)
         while day <= last && !bulkCancelled {
             let c = cal.dateComponents([.year, .month, .day], from: day)
-            let s = V380Session(config: config)
+            let s = makeCameraSession(config)
             s.log = { Diag.log("bulk \($0)") }
             do {
                 try s.authenticateAnywhere(shouldStop: { self.bulkCancelled })
@@ -399,7 +399,7 @@ final class PlaybackController: ObservableObject {
         var position = start
 
         while isCurrent(gen) {
-            let s = V380Session(config: config)
+            let s = makeCameraSession(config)
             s.log = { Diag.log("rec \($0)") }
             let queue = FrameQueue()
             lock.lock()
@@ -469,7 +469,7 @@ final class PlaybackController: ObservableObject {
         lock.unlock()
     }
 
-    private func authenticateWithRetry(_ s: V380Session, gen: Int) throws {
+    private func authenticateWithRetry(_ s: CameraSession, gen: Int) throws {
         var attempt = 0
         while true {
             do {
@@ -485,7 +485,7 @@ final class PlaybackController: ObservableObject {
     }
 
     /// Plays queued frames at their recorded pace. Returns the number of video frames shown.
-    private func playFrames(from queue: FrameQueue, session s: V380Session, segment: RecordingSegment,
+    private func playFrames(from queue: FrameQueue, session s: CameraSession, segment: RecordingSegment,
                             gen: Int, position: inout UInt32) -> Int {
         var baseTimestamp: UInt64?
         var baseClock = Date()
@@ -547,7 +547,7 @@ final class PlaybackController: ObservableObject {
                     }
                 }
             } else if speed == 1 {
-                audio.enqueue(frame, session: s)
+                audio.enqueue(frame)
             }
 
             if Date().timeIntervalSince(lastStats) > 10 {

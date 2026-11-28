@@ -4,9 +4,10 @@ import Foundation
 /// Two-way audio ("talk"): plays microphone audio on the camera's speaker, through the cloud relay.
 /// Layouts follow V380 Pro 2.2.81 libhsMediaLibrary HSLiveDataV2Transmitter::sendSpeakAudioToServer,
 /// the talk counterpart of the 301 live stream.
-public final class V380TalkChannel {
+public final class V380TalkChannel: TalkChannel {
     /// Audio is 8 kHz mono; each block of this many samples becomes one 256-byte IMA ADPCM frame (~63 ms).
     public static let samplesPerBlock = 505
+    public var samplesPerBlock: Int { Self.samplesPerBlock }
 
     private let socket: TCPSocket
     private let mediaKey: [UInt8]?
@@ -68,7 +69,7 @@ public final class V380TalkChannel {
 
 extension V380Session {
     /// Opens the talk channel for the logged-in device. Call `authenticateAnywhere()` first.
-    public func openTalk() throws -> V380TalkChannel {
+    public func openTalk() throws -> TalkChannel {
         let s = try TCPSocket(host: relayIP, port: config.port, timeout: 5)
         do {
             var cmd = [UInt8](repeating: 0, count: 256)

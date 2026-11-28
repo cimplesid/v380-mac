@@ -5,7 +5,7 @@ import V380
 /// Downloads a time range of an SD-card recording and muxes it into a playable .mp4 (video only —
 /// this camera's recorded audio is silence). No re-encoding: the camera's H.264/H.265 is copied through.
 final class ClipExporter {
-    private let session: V380Session
+    private let session: CameraSession
     private let converter = AnnexBConverter()
     private var writer: AVAssetWriter?
     private var input: AVAssetWriterInput?
@@ -18,7 +18,7 @@ final class ClipExporter {
     private var heldKey = false
     private var heldPTS = CMTime.zero
 
-    init(config: CameraConfig) { session = V380Session(config: config) }
+    init(config: CameraConfig) { session = makeCameraSession(config) }
 
     func cancel() { cancelled = true; session.cancel() }
 

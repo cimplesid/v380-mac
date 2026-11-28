@@ -1,16 +1,64 @@
 import CommonCrypto
 import Foundation
 
+/// Which protocol a camera speaks.
+public enum CameraKind: String, Codable, CaseIterable {
+    /// V380 / V380 Pro (Macrovideo), reached through V380's cloud relay by device ID.
+    case v380
+    /// iCSee / XMEye (Xiongmai), reached on the local network by IP address (DVRIP, TCP 34567).
+    case icsee
+}
+
 public struct CameraConfig: Codable, Equatable {
+    public var kind: CameraKind = .v380
+    /// iCSee only: the camera's IP address or hostname.
+    public var host: String = ""
     public var port: UInt16 = 8800
+    /// V380 only (0 for iCSee).
     public var deviceId: UInt32
     public var username: String = "admin"
     public var password: String
     public var hd: Bool = true
 
+    public static let defaultICSeePort: UInt16 = 34567
+
     public init(port: UInt16 = 8800, deviceId: UInt32, username: String = "admin", password: String, hd: Bool = true) {
         self.port = port; self.deviceId = deviceId
         self.username = username; self.password = password; self.hd = hd
+    }
+
+    public init(icseeHost host: String, port: UInt16 = CameraConfig.defaultICSeePort, username: String = "admin",
+                password: String, hd: Bool = true) {
+        self.kind = .icsee; self.host = host; self.port = port; self.deviceId = 0
+        self.username = username; self.password = password; self.hd = hd
+    }
+
+    /// Cameras saved before iCSee support have no `kind` or `host`.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try c.decodeIfPresent(CameraKind.self, forKey: .kind) ?? .v380
+        host = try c.decodeIfPresent(String.self, forKey: .host) ?? ""
+        port = try c.decodeIfPresent(UInt16.self, forKey: .port) ?? (kind == .icsee ? Self.defaultICSeePort : 8800)
+        deviceId = try c.decodeIfPresent(UInt32.self, forKey: .deviceId) ?? 0
+        username = try c.decodeIfPresent(String.self, forKey: .username) ?? "admin"
+        password = try c.decodeIfPresent(String.self, forKey: .password) ?? ""
+        hd = try c.decodeIfPresent(Bool.self, forKey: .hd) ?? true
+    }
+
+    /// Identifies the physical camera (ignores login and stream quality).
+    public var deviceKey: String {
+        switch kind {
+        case .v380: return "v380:\(deviceId)"
+        case .icsee: return "icsee:\(host.lowercased()):\(port)"
+        }
+    }
+
+    /// What to show under the camera's name.
+    public var addressLabel: String {
+        switch kind {
+        case .v380: return String(deviceId)
+        case .icsee: return port == Self.defaultICSeePort ? "iCSee · \(host)" : "iCSee · \(host):\(port)"
+        }
     }
 }
 
@@ -64,6 +112,7 @@ public enum MediaKind { case video, audio }
 public enum AudioCodec {
     case imaADPCM   // 8 kHz mono, high nibble first (FFmpeg adpcm_ima_ws)
     case alaw       // G.711 A-law, 8 kHz mono
+    case mulaw      // G.711 µ-law, 8 kHz mono
     case pcm16      // 8 kHz mono, little-endian
     case unsupported(UInt16)
 }
@@ -81,7 +130,7 @@ public struct MediaFrame {
 
 /// Talks to a V380 camera over its native TCP protocol (LAN, port 8800).
 /// Protocol details follow github.com/PyanSofyan/V380Decoder.
-public final class V380Session {
+public final class V380Session: CameraSession {
     public let config: CameraConfig
     var socket: TCPSocket?
     var ticket: UInt32 = 0
@@ -426,7 +475,7 @@ public final class V380Session {
 
     // MARK: - Camera controls (16-byte packets on the live stream socket, as in V380Decoder)
 
-    public enum Light { case on, off, auto }
+    public typealias Light = CameraLight
 
     /// Turns the camera's white light on/off/auto. Only meaningful while the live stream is running.
     public func setLight(_ mode: Light) {
@@ -434,7 +483,7 @@ public final class V380Session {
         sendControl([0xc4, 0, 0, 0, sub, 0x03, 0, 0, 0, 0x01, 0, 0, 0, 0, 0, 0])
     }
 
-    public enum PTZ { case left, right, up, down }
+    public typealias PTZ = PTZDirection
 
     /// Starts moving the camera in a direction. Send `ptzStop()` to stop (press-and-hold model).
     public func ptzMove(_ direction: PTZ) {

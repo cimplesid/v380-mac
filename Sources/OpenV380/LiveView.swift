@@ -287,7 +287,7 @@ struct LiveView: View {
 
 /// Directional pad for pan/tilt. Press and hold an arrow to move; release to stop.
 struct PTZPad: View {
-    let onMove: (V380Session.PTZ?) -> Void
+    let onMove: (PTZDirection?) -> Void
 
     var body: some View {
         VStack(spacing: 4) {
@@ -304,7 +304,7 @@ struct PTZPad: View {
         .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
     }
 
-    private func arrow(_ direction: V380Session.PTZ, _ symbol: String) -> some View {
+    private func arrow(_ direction: PTZDirection, _ symbol: String) -> some View {
         Image(systemName: symbol)
             .font(.body.weight(.bold))
             .frame(width: 40, height: 40)

@@ -1,4 +1,4 @@
-# OpenV380 — a fast, native macOS app for V380 / V380 Pro cameras
+# OpenV380 — a fast, native macOS app for V380 / V380 Pro and iCSee cameras
 
 OpenV380 is a lightweight macOS menu-bar app for **V380** and **V380 Pro** IP cameras
 (Macrovideo / `*.nvdvr.net` devices). One click gives you the **live feed**; another
@@ -8,8 +8,11 @@ and the camera's light. No ads, no account login, no slow splash screen.
 It talks to the camera the same way the official app does — over V380's cloud relay —
 so it works **from anywhere with an internet connection**, not just on your home Wi-Fi.
 
-> Not affiliated with, endorsed by, or connected to V380, Macrovideo, or any camera
-> manufacturer. "V380" is used only to describe the cameras this app interoperates with.
+It also supports **iCSee / XMEye** cameras (Xiongmai firmware) on your local network — same
+features, connected directly by IP address. See [iCSee cameras](#icsee-cameras).
+
+> Not affiliated with, endorsed by, or connected to V380, Macrovideo, iCSee, Xiongmai, or any camera
+> manufacturer. These names are used only to describe the cameras this app interoperates with.
 
 ## Features
 
@@ -27,8 +30,11 @@ so it works **from anywhere with an internet connection**, not just on your home
 - ✅ **Works from anywhere** — connects through V380's cloud with just your Device ID + password, no LAN requirement, no RTSP/ONVIF setup, no account
 - ✅ **Private by design** — credentials stay in the macOS Keychain; video streams to memory and is never written to disk (except clips you explicitly export)
 
+- ✅ **iCSee / XMEye cameras** on the local network — live, recordings, playback, downloads, PTZ, light, audio and talk
+
 Roadmap:
 
+- ⬜ iCSee over the internet (XMCloud P2P by serial number) — LAN / VPN only for now
 - ⬜ Live audio (currently encrypted with an uncracked key on the tested model)
 
 ## Download
@@ -96,7 +102,44 @@ the SD card), and live audio is encrypted with a key that isn't the video key. O
 plays audio when it can decode it and stays silent (rather than blasting static) when it
 can't. Cracking live-audio encryption is an open item.
 
+## iCSee cameras
+
+In **Settings → Cameras → Add Camera**, set **Camera type** to **iCSee / XMEye** and enter:
+
+- **IP address** — in the iCSee app under the camera's settings → network, or in your router's
+  device list. Give the camera a fixed IP (DHCP reservation) in your router so it doesn't change.
+- **Port** — `34567` (the default; leave it).
+- **Username** — usually `admin`.
+- **Device password** — the camera's own password, *not* your iCSee account password. On many
+  cameras it is empty.
+
+The Mac must be on the same network as the camera (or reach it over a VPN / port forward):
+unlike V380, iCSee's cloud (XMCloud P2P) has no open implementation yet.
+
+How it works: iCSee cameras speak Xiongmai's **DVRIP / Sofia** protocol on TCP `34567` — a
+20-byte header followed by JSON commands, with MD5-based "Sofia" password hashing. Live video
+(`OPMonitor`), PTZ (`OPPTZControl`), the white light (`Camera.WhiteLight` config), two-way
+audio (`OPTalk`, G.711 A-law), SD-card listing (`OPFileQuery`) and playback/download
+(`OPPlayBack`) are all implemented natively. Layouts follow
+[OpenIPC/python-dvr](https://github.com/OpenIPC/python-dvr) and
+[go2rtc's dvrip package](https://github.com/AlexxIT/go2rtc/tree/master/pkg/dvrip).
+
+Testing a camera from the command line:
+
+```sh
+swift build
+.build/debug/v380probe --icsee 192.168.1.50 admin '' 10 live.h264        # live → file
+.build/debug/v380probe --icsee 192.168.1.50 admin '' --list 2026-11-27   # SD-card recordings
+.build/debug/v380probe --icsee 192.168.1.50 admin '' --talk              # chime on the speaker
+.build/debug/v380probe --icsee 192.168.1.50 admin '' 5 x.h264 --ptz left # pan for 1 s
+.build/debug/v380probe --icsee 192.168.1.50 admin '' --light on
+```
+
 ## Troubleshooting
+
+**iCSee: "Can't reach the camera"** — check the IP address and that the Mac is on the same
+network. **"Locked this Mac out"** — too many wrong passwords; wait a few minutes or reboot
+the camera.
 
 **Login fails, "wrong password", or it's stuck on "camera appears offline" (code 1002):**
 newer V380 cameras are assigned a *random device password* that only the V380 Pro app
@@ -115,6 +158,7 @@ Built on the reverse-engineering work of others, with thanks:
 - [PyanSofyan/V380Decoder](https://github.com/PyanSofyan/V380Decoder)
 - [prsyahmi/v380](https://github.com/prsyahmi/v380)
 - [felipemarques/camera-v380decoder](https://github.com/felipemarques/camera-v380decoder)
+- [OpenIPC/python-dvr](https://github.com/OpenIPC/python-dvr) and [AlexxIT/go2rtc](https://github.com/AlexxIT/go2rtc) (iCSee / DVRIP)
 
 ## License
 

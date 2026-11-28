@@ -12,6 +12,9 @@ public struct RecordingSegment: Identifiable, Hashable {
     public let start: UInt32
     public let end: UInt32
 
+    /// iCSee only: the recording's file on the camera, which playback asks for by name.
+    public var fileName: String? = nil
+
     public var kind: Kind? { Kind(rawValue: rawType) }
     public var duration: TimeInterval { TimeInterval(end >= start ? end - start : 0) }
 }
@@ -92,11 +95,6 @@ extension V380Session {
     }
 
     // MARK: - Playback (363 -> 463, 364 start/ack/stop)
-
-    public struct PlaybackInfo {
-        public var width: Int
-        public var height: Int
-    }
 
     /// Starts sending `segment` from `time` (camera wall-clock seconds). Frames are read with `receivePlayback`.
     public func startPlayback(_ segment: RecordingSegment, from time: UInt32) throws -> PlaybackInfo {

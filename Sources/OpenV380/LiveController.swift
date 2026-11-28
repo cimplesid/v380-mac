@@ -26,13 +26,13 @@ final class LiveController: ObservableObject {
 
     let renderer = VideoRenderer()
     let audio = AudioPlayer()
-    private var session: V380Session?
+    private var session: CameraSession?
     private var generation = 0
     private let lock = NSLock()
 
     private let microphone = MicrophoneCapture()
     private let talkQueue = DispatchQueue(label: "openv380.talk")
-    private var talkChannel: V380TalkChannel? // only touched on talkQueue
+    private var talkChannel: TalkChannel? // only touched on talkQueue
     private var talkGeneration = 0            // main queue
     private var talkBacklog = 0               // guarded by lock
 
@@ -75,7 +75,7 @@ final class LiveController: ObservableObject {
     }
 
     /// Moves the camera (pass nil to stop). Only works while streaming, and only if the camera has motors.
-    func ptz(_ direction: V380Session.PTZ?) {
+    func ptz(_ direction: PTZDirection?) {
         lock.lock(); let s = session; lock.unlock()
         if let direction { s?.ptzMove(direction) } else { s?.ptzStop() }
     }
@@ -116,14 +116,14 @@ final class LiveController: ObservableObject {
         }
     }
 
-    private func talkOpened(_ channel: V380TalkChannel, gen: Int) {
+    private func talkOpened(_ channel: TalkChannel, gen: Int) {
         guard gen == talkGeneration, state == .live else {
             talkQueue.async { channel.close() }
             return
         }
         talkQueue.async { self.talkChannel = channel }
         do {
-            try microphone.start(blockSize: V380TalkChannel.samplesPerBlock) { [weak self] block in
+            try microphone.start(blockSize: channel.samplesPerBlock) { [weak self] block in
                 guard let self else { return }
                 // On a slow link, drop audio rather than let the voice fall further and further behind.
                 self.lock.lock()
@@ -184,7 +184,7 @@ final class LiveController: ObservableObject {
     private func run(_ config: CameraConfig, gen: Int) {
         var attempt = 0
         while current(gen) {
-            let s = V380Session(config: config)
+            let s = makeCameraSession(config)
             s.log = { Diag.log("live \($0)") }
             lock.lock()
             guard gen == generation else { lock.unlock(); return }
@@ -204,7 +204,7 @@ final class LiveController: ObservableObject {
                 var frames = 0, seconds = 0, window = Date(), gotFirst = false
                 try s.receiveFrames { [weak self] frame in
                     guard let self else { return }
-                    guard frame.kind == .video else { self.audio.enqueue(frame, session: s); return }
+                    guard frame.kind == .video else { self.audio.enqueue(frame); return }
                     self.renderer.enqueue(frame.payload, isKeyFrame: frame.isKeyFrame)
                     frames += 1
                     if !gotFirst {
@@ -236,7 +236,7 @@ final class LiveController: ObservableObject {
                 DispatchQueue.main.async { if self.current(gen) { self.stopTalk() } }
                 attempt += 1
                 Diag.log("live connection error: \(error)")
-                setState(.connecting(Self.friendlyMessage(error, attempt: attempt)), gen: gen)
+                setState(.connecting(Self.friendlyMessage(error, attempt: attempt, config: config)), gen: gen)
             }
             s.close()
             guard current(gen) else { break }
@@ -252,7 +252,12 @@ extension String {
 
 extension LiveController {
     /// Turns raw socket errors into something a person can act on. The camera's Wi-Fi drops often.
-    static func friendlyMessage(_ error: Error, attempt: Int) -> String {
+    static func friendlyMessage(_ error: Error, attempt: Int, config: CameraConfig? = nil) -> String {
+        if case SocketError.connectFailed = error, let config, config.kind == .icsee {
+            // iCSee is reached directly, so a wrong IP or a different network looks just like "offline".
+            let hint = attempt > 2 ? " — is this Mac on the camera's network, and is the IP still \(config.host)?" : ""
+            return "Can't reach the camera at \(config.host)\(hint)"
+        }
         if case SocketError.connectFailed = error {
             let waited = attempt > 3 ? " (offline for a while — check it's powered on)" : ""
             return "Camera offline — waiting for it to come back\(waited)"

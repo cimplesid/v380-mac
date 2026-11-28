@@ -28,7 +28,7 @@ struct SettingsView: View {
     var body: some View {
         if model.cameras.isEmpty {
             CameraForm(camera: nil, others: [], isFirstRun: true, onSave: save, onRemove: nil)
-                .frame(width: 440, height: 400)
+                .frame(width: 440, height: 470)
         } else {
             TabView {
                 camerasPane.tabItem { Text("Cameras") }
@@ -46,7 +46,7 @@ struct SettingsView: View {
                     ForEach(model.cameras) { camera in
                         VStack(alignment: .leading, spacing: 2) {
                             Text(camera.name)
-                            Text(String(camera.config.deviceId)).font(.caption).foregroundStyle(.secondary)
+                            Text(camera.config.addressLabel).font(.caption).foregroundStyle(.secondary)
                         }
                         .tag(Pane.camera(camera.id))
                     }
@@ -115,7 +115,10 @@ struct CameraForm: View {
     var onRemove: (() -> Void)?
 
     @State private var name: String
+    @State private var kind: CameraKind
     @State private var deviceId: String
+    @State private var host: String
+    @State private var port: String
     @State private var username: String
     @State private var password: String
     @State private var testResult: (ok: Bool, message: String)?
@@ -130,7 +133,11 @@ struct CameraForm: View {
         self.onSave = onSave
         self.onRemove = onRemove
         _name = State(initialValue: camera?.name ?? "")
-        _deviceId = State(initialValue: camera.map { String($0.config.deviceId) } ?? "")
+        _kind = State(initialValue: camera?.config.kind ?? .v380)
+        _deviceId = State(initialValue: camera.flatMap { $0.config.kind == .v380 ? String($0.config.deviceId) : nil } ?? "")
+        _host = State(initialValue: camera?.config.host ?? "")
+        _port = State(initialValue: camera.flatMap { $0.config.kind == .icsee ? String($0.config.port) : nil }
+                      ?? String(CameraConfig.defaultICSeePort))
         _username = State(initialValue: camera?.config.username ?? "admin")
         _password = State(initialValue: camera?.config.password ?? "")
     }
@@ -139,20 +146,43 @@ struct CameraForm: View {
 
     /// Builds a camera from the fields, or explains what is wrong.
     private func validated() -> Result<SavedCamera, ValidationError> {
-        // Tolerate pasted labels or spaces, e.g. "ID: 1234 5678".
-        let digits = deviceId.filter(\.isNumber)
-        guard !digits.isEmpty else { return .failure("Enter the Device ID (numbers only).") }
-        guard let id = UInt32(digits) else {
-            return .failure(ValidationError("That Device ID is too long (\(digits.count) digits). Please double-check it in V380 Pro."))
+        var config = camera?.config ?? CameraConfig(deviceId: 0, password: password,
+                                                    hd: UserDefaults.standard.object(forKey: "hd") as? Bool ?? true)
+        config.kind = kind
+        switch kind {
+        case .v380:
+            // Tolerate pasted labels or spaces, e.g. "ID: 1234 5678".
+            let digits = deviceId.filter(\.isNumber)
+            guard !digits.isEmpty else { return .failure("Enter the Device ID (numbers only).") }
+            guard let id = UInt32(digits) else {
+                return .failure(ValidationError("That Device ID is too long (\(digits.count) digits). Please double-check it in V380 Pro."))
+            }
+            guard !password.isEmpty else { return .failure("Enter the device password.") }
+            config.deviceId = id
+            config.host = ""
+            config.port = 8800
+        case .icsee:
+            // Accept "192.168.1.20", "192.168.1.20:34567" or a pasted URL.
+            var address = host.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let range = address.range(of: "://") { address = String(address[range.upperBound...]) }
+            address = address.split(separator: "/").first.map(String.init) ?? ""
+            var portText = port.trimmingCharacters(in: .whitespaces)
+            if let colon = address.lastIndex(of: ":"), address.filter({ $0 == ":" }).count == 1 {
+                portText = String(address[address.index(after: colon)...])
+                address = String(address[..<colon])
+            }
+            guard !address.isEmpty else { return .failure("Enter the camera's IP address (iCSee app → camera settings → network).") }
+            guard let p = UInt16(portText.isEmpty ? String(CameraConfig.defaultICSeePort) : portText), p > 0 else {
+                return .failure("The port must be a number (usually 34567).")
+            }
+            config.deviceId = 0
+            config.host = address
+            config.port = p
         }
-        if let duplicate = others.first(where: { $0.config.deviceId == id }) {
+        if let duplicate = others.first(where: { $0.config.deviceKey == config.deviceKey }) {
             return .failure(ValidationError("That camera is already added as “\(duplicate.name)”."))
         }
-        guard !password.isEmpty else { return .failure("Enter the device password.") }
         let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
-        var config = camera?.config ?? CameraConfig(deviceId: id, password: password,
-                                                    hd: UserDefaults.standard.object(forKey: "hd") as? Bool ?? true)
-        config.deviceId = id
         config.username = user.isEmpty ? "admin" : user
         config.password = password
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -178,13 +208,29 @@ struct CameraForm: View {
                 }
             }
             Section {
+                Picker("Camera type", selection: $kind) {
+                    Text("V380 / V380 Pro").tag(CameraKind.v380)
+                    Text("iCSee / XMEye").tag(CameraKind.icsee)
+                }
+                .onChange(of: kind) { _ in testResult = nil }
                 TextField("Name", text: $name, prompt: Text(camera?.name ?? defaultName))
-                TextField("Device ID", text: $deviceId, prompt: Text("From the V380 Pro app"))
+                if kind == .v380 {
+                    TextField("Device ID", text: $deviceId, prompt: Text("From the V380 Pro app"))
+                } else {
+                    TextField("IP address", text: $host, prompt: Text("e.g. 192.168.1.50"))
+                    TextField("Port", text: $port, prompt: Text(String(CameraConfig.defaultICSeePort)))
+                }
                 TextField("Username", text: $username)
-                SecureField("Device password", text: $password)
+                SecureField("Device password", text: $password, prompt: kind == .icsee ? Text("Often empty") : nil)
             } footer: {
-                Text("The Device ID is under the camera's name in V380 Pro. The password is the camera's own password, not your V380 account. OpenV380 connects through V380's cloud, so it works from anywhere. Saved in Keychain; only OpenV380 can read it without asking you.")
-                    .font(.caption).foregroundStyle(.secondary)
+                Group {
+                    if kind == .v380 {
+                        Text("The Device ID is under the camera's name in V380 Pro. The password is the camera's own password, not your V380 account. OpenV380 connects through V380's cloud, so it works from anywhere. Saved in Keychain; only OpenV380 can read it without asking you.")
+                    } else {
+                        Text("iCSee cameras are reached directly on your network, so this Mac must be on the same Wi-Fi (or VPN). Find the IP address in iCSee → camera settings → network, or in your router; give the camera a fixed IP there so it doesn't change. The username is usually “admin”; the password is the camera's own password, not your iCSee account. Saved in Keychain.")
+                    }
+                }
+                .font(.caption).foregroundStyle(.secondary)
             }
 
             HStack {
@@ -236,7 +282,7 @@ struct CameraForm: View {
         }
         testing = true; testResult = nil
         DispatchQueue.global().async {
-            let session = V380Session(config: c)
+            let session = makeCameraSession(c)
             session.log = { Diag.log("test \($0)") }
             let result: (Bool, String)
             do { try session.authenticateAnywhere(); result = (true, "Camera accepted the login") }
