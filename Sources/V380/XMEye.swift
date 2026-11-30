@@ -148,6 +148,9 @@ final class XMConnection {
         case 100, 515: break
         case 203: throw V380Error.wrongPassword
         case 113, 204: throw V380Error.wrongUsername
+        case 205 where password.isEmpty && socket is XMCloudStream:
+            // Over the cloud the firmware answers an empty password with 205 rather than accepting it.
+            throw V380Error.badResponse("the camera refuses remote logins without a password. Set one in Settings (clear the password field and Save)")
         case 205, 206, 207:
             throw V380Error.badResponse("camera has locked this Mac out after too many wrong passwords — wait a few minutes or reboot the camera")
         default: throw V380Error.loginFailed(UInt32(truncatingIfNeeded: code))
@@ -350,6 +353,13 @@ public final class XMSession: CameraSession {
             }
         }
         throw lastError
+    }
+
+    /// LAN only: checks the login (throws `V380Error.wrongPassword` when the camera rejects it).
+    public static func verifyLogin(_ config: CameraConfig) throws {
+        let c = try XMConnection(host: config.host.trimmingCharacters(in: .whitespaces), port: config.port)
+        defer { c.close() }
+        try c.login(username: config.username, password: config.password)
     }
 
     /// LAN only: logs in and reads the camera's cloud serial number (needed for remote access).

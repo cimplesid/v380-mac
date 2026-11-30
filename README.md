@@ -104,46 +104,112 @@ can't. Cracking live-audio encryption is an open item.
 
 ## iCSee cameras
 
-In **Settings → Cameras → Add Camera**, set **Camera type** to **iCSee / XMEye** and enter:
+iCSee / XMEye cameras (Xiongmai firmware, set up with the **iCSee** phone app) work on your
+local network, and with **Remote access** on, from anywhere through the iCSee cloud.
 
-- **IP address** — in the iCSee app under the camera's settings → network, or in your router's
-  device list. Give the camera a fixed IP (DHCP reservation) in your router so it doesn't change.
-- **Port** — `34567` (the default; leave it).
-- **Username** — usually `admin`.
-- **Device password** — the camera's own password, *not* your iCSee account password. On many
-  cameras it is empty.
+### 1. Find the camera's IP address
 
-- **Remote access (away from home)** — optional. With this on, OpenV380 connects through the
-  iCSee cloud by the camera's serial number first, and falls back to the camera's IP address if
-  the cloud can't be reached; with it off, it uses the IP address only. Save once while on the camera's network: OpenV380 reads the
-  serial from the camera. The iCSee cloud refuses cameras with an empty password, so if yours has
-  none OpenV380 asks for one and sets it (the iCSee phone app then asks for it once).
+Do this once, on the same Wi-Fi as the camera:
 
-The live view shows **LOCAL** (red) or **REMOTE** (green). Remote viewing uses the SD stream: the
-cloud relay manages about 1 Mbit/s. Connecting remotely takes about 10 s. The camera allows only a
-few remote sessions at once, and a closed one lingers for about 35 s, so rapid reconnects can be
-refused for a minute.
+- In the **iCSee app**: open the camera → ⚙︎ settings → network / device info.
+- Or in your **router's** list of connected devices.
 
-How it works: iCSee cameras speak Xiongmai's **DVRIP / Sofia** protocol on TCP `34567` — a
-20-byte header followed by JSON commands, with MD5-based "Sofia" password hashing. Live video
-(`OPMonitor`), PTZ (`OPPTZControl`), the white light (`Camera.WhiteLight` config), two-way
-audio (`OPTalk`, G.711 A-law), SD-card listing (`OPFileQuery`) and playback/download
-(`OPPlayBack`) are all implemented natively. Layouts follow
-[OpenIPC/python-dvr](https://github.com/OpenIPC/python-dvr) and
+Give the camera a **fixed IP** in your router (a DHCP reservation), so the address doesn't change.
+
+### 2. Add it in OpenV380
+
+**Settings → Cameras → Add Camera**, then:
+
+| Field | What to enter |
+|---|---|
+| Camera type | **iCSee / XMEye** |
+| Name | Anything, e.g. "Living room" |
+| IP address | From step 1, e.g. `192.168.1.50` |
+| Port | `34567` (leave the default) |
+| Username | Usually `admin` |
+| Device password | The **camera's** password, *not* your iCSee account password. Often empty on a new camera. |
+| Remote access (away from home) | On, to watch from anywhere (see step 3) |
+
+Press **Test** to check the login. With Remote access on, it checks both routes, e.g.
+"Local: OK · Remote: OK". Then press **Add** / **Save**.
+
+### 3. Remote access
+
+With **Remote access** on, OpenV380 connects through the iCSee cloud first, using the camera's
+serial number, and falls back to the IP address if the cloud can't be reached. With it off, only
+the IP address is used.
+
+- **Save once at home.** On Save, OpenV380 reads the serial number from the camera over your
+  network. After that it works from anywhere.
+- **The camera needs a password.** The iCSee cloud refuses remote logins to cameras that have none
+  (see step 4).
+- **Badge:** the live view and grid show **LOCAL** (red) or **REMOTE** (green), so you know which
+  route is in use.
+- **Quality:** remote video uses the SD stream (the cloud relay manages about 1 Mbit/s), and
+  connecting takes about 10 s. On the local network you get full HD instantly.
+- **Busy limit:** the camera allows only a few remote sessions at once, and a closed one lingers for
+  about 35 s. If you reconnect many times in a row, it may refuse for a minute.
+
+### 4. Cameras without a password
+
+Many iCSee cameras ship with an **empty password**. When you save a camera with an empty password,
+OpenV380 checks whether the camera really has none, and if so shows a **"This camera has no
+password"** popup:
+
+- Type a password twice, or press **Generate Strong Password** (and **Copy** it somewhere safe).
+- **Set Password** changes it on the camera over your network and saves the camera with it.
+- The **iCSee phone app** will ask for the new password once; enter the same one there.
+- With Remote access **on**, a password is required. With it off, you can choose **Not Now**,
+  though anyone on your network can then watch and control the camera.
+
+If the camera *does* have a password and you left the field empty, OpenV380 tells you to enter it.
+
+### What works
+
+Live view (H.264/H.265, HD/SD), audio, two-way talk, PTZ, the white light, SD-card recordings,
+playback with seeking, and clip/bulk downloads. This works on the local network and remotely.
+
+### How it works
+
+iCSee cameras speak Xiongmai's **DVRIP / Sofia** protocol on TCP `34567`: a 20-byte header followed
+by JSON commands, with MD5-based "Sofia" password hashing. Live video (`OPMonitor`), PTZ
+(`OPPTZControl`), the white light (`Camera.WhiteLight` config), two-way audio (`OPTalk`, G.711
+A-law), SD-card listing (`OPFileQuery`) and playback/download (`OPPlayBack`) are implemented
+natively. Layouts follow [OpenIPC/python-dvr](https://github.com/OpenIPC/python-dvr) and
 [go2rtc's dvrip package](https://github.com/AlexxIT/go2rtc/tree/master/pkg/dvrip).
 
-Testing a camera from the command line:
+Remote access uses Xiongmai's **XMCloud** NAT service, all over UDP:
+1. `secu100.net:7999` names a master server, and the master (port 8777) says which NAT server the
+   serial number is registered with.
+2. A PeerConnect through that NAT server returns the camera's addresses and a relay.
+3. OpenV380 tries a direct P2P path and the relay at the same time.
+4. **XMIP** (sequence numbers, ACKs and retransmits) turns UDP into a reliable stream, and the same
+   DVRIP protocol runs on top.
+
+The packet formats come from
+[ramazansancar/xmeye-wrapper](https://github.com/ramazansancar/xmeye-wrapper) and were verified
+against a real camera.
+
+### Command-line testing
 
 ```sh
 swift build
-.build/debug/v380probe --icsee 192.168.1.50 admin '' 10 live.h264        # live → file
-.build/debug/v380probe --icsee 192.168.1.50 admin '' --list 2026-11-27   # SD-card recordings
-.build/debug/v380probe --icsee 192.168.1.50 admin '' --talk              # chime on the speaker
-.build/debug/v380probe --icsee 192.168.1.50 admin '' 5 x.h264 --ptz left # pan for 1 s
-.build/debug/v380probe --icsee 192.168.1.50 admin '' --light on
+U=admin; IP=192.168.1.50
+.build/debug/v380probe --icsee $IP $U '' 10 live.h264          # live → file ('' = empty password)
+.build/debug/v380probe --icsee $IP $U @~/cam-pass.txt 10 live.h264  # @file: password read from a file
+.build/debug/v380probe --icsee $IP $U '' --list 2026-11-27     # SD-card recordings
+.build/debug/v380probe --icsee $IP $U '' --play 2026-11-27 --seek 60   # play from 60 s into a recording
+.build/debug/v380probe --icsee $IP $U '' --talk                # chime on the speaker
+.build/debug/v380probe --icsee $IP $U '' 5 x.h264 --ptz left   # pan for 1 s
+.build/debug/v380probe --icsee $IP $U '' --light on
+.build/debug/v380probe --icsee $IP $U @~/cam-pass.txt 30 r.h264 --remote    # cloud only (serial read over LAN)
+.build/debug/v380probe --icsee $IP $U @~/cam-pass.txt 30 r.h264 --fallback  # simulate being away from home
 ```
 
 ## Troubleshooting
+
+**iCSee remote: "refuses remote logins without a password"**: the camera has an empty password.
+Edit the camera in Settings, clear the password field and Save; the "no password" popup lets you set one.
 
 **iCSee: "Can't reach the camera"** — check the IP address and that the Mac is on the same
 network, or turn on Remote access. **"Busy with other remote connections"** — wait a minute. **"Locked this Mac out"** — too many wrong passwords; wait a few minutes or reboot

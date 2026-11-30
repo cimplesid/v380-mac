@@ -123,10 +123,8 @@ struct CameraForm: View {
     @State private var password: String
     @State private var remote: Bool
     @State private var serial: String
-    /// The camera still has an empty password, which its cloud refuses: ask for a new one.
-    @State private var needsPassword = false
-    @State private var newPassword = ""
-    @State private var confirmPassword = ""
+    /// The camera turned out to have no password: the camera waiting for one to be set before saving.
+    @State private var pendingCamera: SavedCamera?
     @State private var testResult: (ok: Bool, message: String)?
     @State private var testing = false
     @State private var confirmRemove = false
@@ -235,7 +233,7 @@ struct CameraForm: View {
                 SecureField("Device password", text: $password, prompt: kind == .icsee ? Text("Often empty") : nil)
                 if kind == .icsee {
                     Toggle("Remote access (away from home)", isOn: $remote)
-                        .onChange(of: remote) { on in if !on { needsPassword = false }; testResult = nil }
+                        .onChange(of: remote) { _ in testResult = nil }
                 }
             } footer: {
                 Group {
@@ -246,22 +244,6 @@ struct CameraForm: View {
                     }
                 }
                 .font(.caption).foregroundStyle(.secondary)
-            }
-
-            if needsPassword {
-                Section {
-                    SecureField("New camera password", text: $newPassword)
-                    SecureField("Repeat password", text: $confirmPassword)
-                    HStack {
-                        Spacer()
-                        Button("Set Password & Save") { setPasswordAndSave() }.disabled(testing)
-                    }
-                } header: {
-                    Text("Set a camera password")
-                } footer: {
-                    Text("This camera has no password, and the iCSee cloud refuses remote logins without one. OpenV380 sets it on the camera over your network. The iCSee phone app will ask for the new password once — keep it somewhere safe.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
             }
 
             HStack {
@@ -281,6 +263,15 @@ struct CameraForm: View {
             }
         }
         .formStyle(.grouped)
+        .sheet(item: $pendingCamera) { camera in
+            SetPasswordSheet(required: camera.config.remote,
+                             setPassword: { new, done in setPassword(new, on: camera, done: done) },
+                             skip: { pendingCamera = nil; commit(camera) },
+                             cancel: {
+                                 pendingCamera = nil
+                                 testResult = (false, "Remote access needs a camera password. Turn it off to save without one.")
+                             })
+        }
         .confirmationDialog("Remove “\(camera?.name ?? "")”?", isPresented: $confirmRemove) {
             Button("Remove", role: .destructive) { onRemove?() }
         } message: {
@@ -295,8 +286,9 @@ struct CameraForm: View {
             Diag.log("settings: validation failed: \(e.message)")
             testResult = (false, e.message)
         case .success(let c):
-            if c.config.kind == .icsee && c.config.remote && (c.config.serial.isEmpty || c.config.password.isEmpty) {
-                prepareRemote(c)
+            let icsee = c.config.kind == .icsee
+            if icsee && (c.config.password.isEmpty || (c.config.remote && c.config.serial.isEmpty)) {
+                prepareICSee(c)
             } else {
                 commit(c)
             }
@@ -313,56 +305,56 @@ struct CameraForm: View {
         }
     }
 
-    /// Remote access needs the camera's serial (read over the LAN) and a non-empty password.
-    private func prepareRemote(_ c: SavedCamera) {
+    /// iCSee checks over the LAN before saving. An empty password field means either the camera really has
+    /// none (offer to set one; required for remote access, the iCSee cloud refuses such cameras) or the
+    /// password wasn't entered. Remote access also needs the camera's serial number.
+    private func prepareICSee(_ c: SavedCamera) {
         testing = true; testResult = nil
         DispatchQueue.global().async {
             var camera = c
-            let outcome: Result<SavedCamera, Error>
+            var failure: String?
+            var noPassword = false
             do {
-                camera.config.serial = try XMSession.fetchSerial(camera.config)
-                outcome = .success(camera)
+                if camera.config.remote && camera.config.serial.isEmpty {
+                    camera.config.serial = try XMSession.fetchSerial(camera.config) // logs in too
+                } else {
+                    try XMSession.verifyLogin(camera.config)
+                }
+                noPassword = camera.config.password.isEmpty
+            } catch V380Error.wrongPassword {
+                failure = camera.config.password.isEmpty ? "This camera has a password. Enter it above." : "Wrong password."
             } catch {
-                outcome = .failure(error)
+                // Offline is fine for a LAN-only camera (it's checked when it connects); remote setup needs the LAN once.
+                if camera.config.remote {
+                    failure = "Couldn't reach the camera on this network to set up remote access (be on the same Wi-Fi once): \("\(error)".capitalizedFirst)"
+                }
             }
-            Diag.log("settings: remote prepare \((try? outcome.get()) != nil ? "read serial" : "failed")")
+            Diag.log("settings: iCSee check \(failure == nil ? (noPassword ? "no password" : "ok") : "failed")")
             DispatchQueue.main.async {
                 testing = false
-                switch outcome {
-                case .success(let camera):
-                    serial = camera.config.serial
-                    if camera.config.password.isEmpty {
-                        needsPassword = true
-                        testResult = (false, "Set a camera password below to use remote access.")
-                    } else {
-                        commit(camera)
-                    }
-                case .failure(let error):
-                    testResult = (false, "Couldn't reach the camera on this network to set up remote access (be on the same Wi-Fi once): \("\(error)".capitalizedFirst)")
-                }
+                serial = camera.config.serial
+                if let failure { testResult = (false, failure); return }
+                if noPassword { pendingCamera = camera; return }
+                commit(camera)
             }
         }
     }
 
-    private func setPasswordAndSave() {
-        guard newPassword.count >= 6 else { testResult = (false, "Use at least 6 characters."); return }
-        guard newPassword == confirmPassword else { testResult = (false, "The two passwords don't match."); return }
-        guard case .success(let c) = validated() else { save(); return }
-        let chosen = newPassword
-        testing = true; testResult = nil
+    /// Sets the new password on the camera (over the LAN), then saves the camera with it.
+    private func setPassword(_ new: String, on camera: SavedCamera, done: @escaping (String?) -> Void) {
         DispatchQueue.global().async {
-            var error: Error?
-            do { try XMSession.changePassword(c.config, to: chosen) } catch let e { error = e }
-            Diag.log("settings: set camera password \(error == nil ? "ok" : "failed")")
+            var message: String?
+            do { try XMSession.changePassword(camera.config, to: new) }
+            catch { message = "The camera didn't accept the new password: \("\(error)".capitalizedFirst)" }
+            Diag.log("settings: set camera password \(message == nil ? "ok" : "failed")")
             DispatchQueue.main.async {
-                testing = false
-                if let error {
-                    testResult = (false, "The camera didn't accept the new password: \("\(error)".capitalizedFirst)")
-                    return
-                }
-                password = chosen
-                needsPassword = false; newPassword = ""; confirmPassword = ""
-                save()
+                done(message)
+                guard message == nil else { return }
+                var saved = camera
+                saved.config.password = new
+                password = new
+                pendingCamera = nil
+                if saved.config.remote && saved.config.serial.isEmpty { prepareICSee(saved) } else { commit(saved) }
             }
         }
     }
@@ -387,7 +379,9 @@ struct CameraForm: View {
                 let label = route.map { $0 == .local ? "Local" : "Remote" }
                 do {
                     try session.authenticateAnywhere()
-                    parts.append(label.map { "\($0): OK" } ?? "Camera accepted the login")
+                    var ok = label.map { "\($0): OK" } ?? "Camera accepted the login"
+                    if config.kind == .icsee && config.password.isEmpty { ok += " (no password set; you'll be asked to set one on Save)" }
+                    parts.append(ok)
                 } catch {
                     allOK = false
                     parts.append(label.map { "\($0): \(error)" } ?? "\(error)".capitalizedFirst)
@@ -428,5 +422,90 @@ struct GeneralSettings: View {
         let freed = SettingsStore.clearCache()
         let mb = ByteCountFormatter.string(fromByteCount: max(freed, 0), countStyle: .file)
         cacheMessage = "Cleared \(mb)"
+    }
+}
+
+/// Asks for a password for an iCSee camera that has none, and sets it on the camera.
+struct SetPasswordSheet: View {
+    /// Remote access is on: the iCSee cloud refuses cameras without a password, so skipping isn't offered.
+    let required: Bool
+    /// Sets the password; calls back with an error message, or nil once it's set (the sheet then closes).
+    var setPassword: (String, @escaping (String?) -> Void) -> Void
+    var skip: () -> Void
+    var cancel: () -> Void
+
+    @State private var first = ""
+    @State private var second = ""
+    @State private var generated: String?
+    @State private var copied = false
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("This camera has no password", systemImage: "lock.open.fill")
+                .font(.headline).foregroundStyle(.orange)
+            Text(required
+                 ? "The iCSee cloud refuses remote logins to cameras without a password, so remote access needs one. Anyone on your network can also watch and control the camera until it has one."
+                 : "Anyone on your network can watch and control it. Set a password to protect it; it's also needed for remote access.")
+                .fixedSize(horizontal: false, vertical: true)
+            Text("OpenV380 sets it on the camera over your network. The iCSee phone app will ask for the new password once, so keep it somewhere safe.")
+                .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            VStack(spacing: 8) {
+                SecureField("New password", text: $first)
+                SecureField("Repeat password", text: $second)
+            }
+            .textFieldStyle(.roundedBorder)
+
+            HStack(spacing: 8) {
+                Button("Generate Strong Password") { generate() }
+                if let generated {
+                    Text(generated).font(.body.monospaced()).textSelection(.enabled).lineLimit(1)
+                    Button(copied ? "Copied" : "Copy") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(generated, forType: .string)
+                        copied = true
+                    }
+                }
+            }
+
+            if let error {
+                Label(error, systemImage: "xmark.octagon.fill").foregroundStyle(.red).font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack {
+                if busy { ProgressView().controlSize(.small) }
+                Spacer()
+                Button(required ? "Cancel" : "Not Now") { required ? cancel() : skip() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Set Password") { submit() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(busy || first.isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+    }
+
+    private func generate() {
+        let alphabet = Array("abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789")
+        var pick: String
+        repeat {
+            pick = String((0..<16).map { _ in alphabet.randomElement()! })
+        } while !(pick.contains(where: \.isLowercase) && pick.contains(where: \.isUppercase) && pick.contains(where: \.isNumber))
+        first = pick; second = pick; generated = pick; copied = false; error = nil
+    }
+
+    private func submit() {
+        guard first.count >= 6 else { error = "Use at least 6 characters."; return }
+        guard first == second else { error = "The two passwords don't match."; return }
+        busy = true; error = nil
+        setPassword(first) { message in
+            busy = false
+            error = message
+        }
     }
 }
