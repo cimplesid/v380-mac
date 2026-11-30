@@ -121,6 +121,12 @@ struct CameraForm: View {
     @State private var port: String
     @State private var username: String
     @State private var password: String
+    @State private var remote: Bool
+    @State private var serial: String
+    /// The camera still has an empty password, which its cloud refuses: ask for a new one.
+    @State private var needsPassword = false
+    @State private var newPassword = ""
+    @State private var confirmPassword = ""
     @State private var testResult: (ok: Bool, message: String)?
     @State private var testing = false
     @State private var confirmRemove = false
@@ -140,6 +146,8 @@ struct CameraForm: View {
                       ?? String(CameraConfig.defaultICSeePort))
         _username = State(initialValue: camera?.config.username ?? "admin")
         _password = State(initialValue: camera?.config.password ?? "")
+        _remote = State(initialValue: camera?.config.remote ?? false)
+        _serial = State(initialValue: camera?.config.serial ?? "")
     }
 
     private var defaultName: String { "Camera \(others.count + 1)" }
@@ -178,6 +186,9 @@ struct CameraForm: View {
             config.deviceId = 0
             config.host = address
             config.port = p
+            config.remote = remote
+            // A different camera at this address has a different serial; read it again.
+            config.serial = address == camera?.config.host ? serial : ""
         }
         if let duplicate = others.first(where: { $0.config.deviceKey == config.deviceKey }) {
             return .failure(ValidationError("That camera is already added as “\(duplicate.name)”."))
@@ -222,15 +233,35 @@ struct CameraForm: View {
                 }
                 TextField("Username", text: $username)
                 SecureField("Device password", text: $password, prompt: kind == .icsee ? Text("Often empty") : nil)
+                if kind == .icsee {
+                    Toggle("Remote access (away from home)", isOn: $remote)
+                        .onChange(of: remote) { on in if !on { needsPassword = false }; testResult = nil }
+                }
             } footer: {
                 Group {
                     if kind == .v380 {
                         Text("The Device ID is under the camera's name in V380 Pro. The password is the camera's own password, not your V380 account. OpenV380 connects through V380's cloud, so it works from anywhere. Saved in Keychain; only OpenV380 can read it without asking you.")
                     } else {
-                        Text("iCSee cameras are reached directly on your network, so this Mac must be on the same Wi-Fi (or VPN). Find the IP address in iCSee → camera settings → network, or in your router; give the camera a fixed IP there so it doesn't change. The username is usually “admin”; the password is the camera's own password, not your iCSee account. Saved in Keychain.")
+                        Text("OpenV380 connects to iCSee cameras directly on your network first. With Remote access on, it falls back to the iCSee cloud (by the camera's serial number, read from the camera when you save) whenever the camera can't be reached locally — e.g. away from home. Remote video uses the SD stream. Find the IP address in iCSee → camera settings → network, or in your router; give the camera a fixed IP there. The username is usually “admin”; the password is the camera's own password, not your iCSee account. Saved in Keychain.")
                     }
                 }
                 .font(.caption).foregroundStyle(.secondary)
+            }
+
+            if needsPassword {
+                Section {
+                    SecureField("New camera password", text: $newPassword)
+                    SecureField("Repeat password", text: $confirmPassword)
+                    HStack {
+                        Spacer()
+                        Button("Set Password & Save") { setPasswordAndSave() }.disabled(testing)
+                    }
+                } header: {
+                    Text("Set a camera password")
+                } footer: {
+                    Text("This camera has no password, and the iCSee cloud refuses remote logins without one. OpenV380 sets it on the camera over your network. The iCSee phone app will ask for the new password once — keep it somewhere safe.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
 
             HStack {
@@ -264,12 +295,74 @@ struct CameraForm: View {
             Diag.log("settings: validation failed: \(e.message)")
             testResult = (false, e.message)
         case .success(let c):
+            if c.config.kind == .icsee && c.config.remote && (c.config.serial.isEmpty || c.config.password.isEmpty) {
+                prepareRemote(c)
+            } else {
+                commit(c)
+            }
+        }
+    }
+
+    private func commit(_ c: SavedCamera) {
+        do {
+            try onSave(c)
+            Diag.log("settings: saved")
+        } catch {
+            Diag.log("settings: save failed: \(error.localizedDescription)")
+            testResult = (false, error.localizedDescription)
+        }
+    }
+
+    /// Remote access needs the camera's serial (read over the LAN) and a non-empty password.
+    private func prepareRemote(_ c: SavedCamera) {
+        testing = true; testResult = nil
+        DispatchQueue.global().async {
+            var camera = c
+            let outcome: Result<SavedCamera, Error>
             do {
-                try onSave(c)
-                Diag.log("settings: saved")
+                camera.config.serial = try XMSession.fetchSerial(camera.config)
+                outcome = .success(camera)
             } catch {
-                Diag.log("settings: save failed: \(error.localizedDescription)")
-                testResult = (false, error.localizedDescription)
+                outcome = .failure(error)
+            }
+            Diag.log("settings: remote prepare \((try? outcome.get()) != nil ? "read serial" : "failed")")
+            DispatchQueue.main.async {
+                testing = false
+                switch outcome {
+                case .success(let camera):
+                    serial = camera.config.serial
+                    if camera.config.password.isEmpty {
+                        needsPassword = true
+                        testResult = (false, "Set a camera password below to use remote access.")
+                    } else {
+                        commit(camera)
+                    }
+                case .failure(let error):
+                    testResult = (false, "Couldn't reach the camera on this network to set up remote access (be on the same Wi-Fi once): \("\(error)".capitalizedFirst)")
+                }
+            }
+        }
+    }
+
+    private func setPasswordAndSave() {
+        guard newPassword.count >= 6 else { testResult = (false, "Use at least 6 characters."); return }
+        guard newPassword == confirmPassword else { testResult = (false, "The two passwords don't match."); return }
+        guard case .success(let c) = validated() else { save(); return }
+        let chosen = newPassword
+        testing = true; testResult = nil
+        DispatchQueue.global().async {
+            var error: Error?
+            do { try XMSession.changePassword(c.config, to: chosen) } catch let e { error = e }
+            Diag.log("settings: set camera password \(error == nil ? "ok" : "failed")")
+            DispatchQueue.main.async {
+                testing = false
+                if let error {
+                    testResult = (false, "The camera didn't accept the new password: \("\(error)".capitalizedFirst)")
+                    return
+                }
+                password = chosen
+                needsPassword = false; newPassword = ""; confirmPassword = ""
+                save()
             }
         }
     }
@@ -280,13 +373,28 @@ struct CameraForm: View {
         case .failure(let e): testResult = (false, e.message); return
         case .success(let valid): c = valid.config
         }
+        var config = c
+        if config.kind == .icsee && config.remote && config.serial.isEmpty { config.serial = serial }
         testing = true; testResult = nil
         DispatchQueue.global().async {
-            let session = makeCameraSession(c)
-            session.log = { Diag.log("test \($0)") }
-            let result: (Bool, String)
-            do { try session.authenticateAnywhere(); result = (true, "Camera accepted the login") }
-            catch { result = (false, "\(error)".capitalizedFirst) }
+            // With remote access, try each route on its own so both can be checked from home.
+            let routes: [ConnectionRoute?] = config.kind == .icsee && config.remote && !config.serial.isEmpty ? [.local, .remote] : [nil]
+            var parts: [String] = [], allOK = true
+            for route in routes {
+                let session = makeCameraSession(config)
+                session.log = { Diag.log("test \($0)") }
+                if let route, let xm = session as? XMSession { xm.forcedRoute = route }
+                let label = route.map { $0 == .local ? "Local" : "Remote" }
+                do {
+                    try session.authenticateAnywhere()
+                    parts.append(label.map { "\($0): OK" } ?? "Camera accepted the login")
+                } catch {
+                    allOK = false
+                    parts.append(label.map { "\($0): \(error)" } ?? "\(error)".capitalizedFirst)
+                }
+                session.close()
+            }
+            let result = (allOK, parts.joined(separator: " · "))
             Diag.log("test result: \(result.1)")
             DispatchQueue.main.async { testing = false; testResult = result }
         }

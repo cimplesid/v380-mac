@@ -9,6 +9,8 @@ import V380
 //   --talk               play a short chime on the camera's speaker instead of recording video
 //   --list YYYY-MM-DD    list SD-card recordings for that day
 //   --play YYYY-MM-DD    play the day's first recording into the output file
+//   --remote             iCSee: read the serial over the LAN, then connect only through the iCSee cloud
+//   --fallback           iCSee: like --remote, but with an unreachable LAN address so the session falls back itself
 //   --seek N             with --play: start N seconds in (first recording long enough)
 //   --light on|off       switch the white light, then exit
 //   --ptz left|right|up|down   during live: move for 1 s, then stop
@@ -37,15 +39,31 @@ func fail(_ message: String) -> Never {
 
 let listDay = option("--list"), playDay = option("--play"), light = option("--light"), ptz = option("--ptz")
 let seek = option("--seek").flatMap { UInt32($0) } ?? 0
-let sub = flag("--sd"), talkTest = flag("--talk"), icsee = flag("--icsee")
+let sub = flag("--sd"), talkTest = flag("--talk"), icsee = flag("--icsee"), remote = flag("--remote"), fallback = flag("--fallback")
+
+/// "@path" reads the password from a file, so it stays off the command line.
+func password(_ arg: String) -> String {
+    guard arg.hasPrefix("@") else { return arg }
+    let path = (String(arg.dropFirst()) as NSString).expandingTildeInPath
+    guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { fail("can't read password file \(path)\n") }
+    return text.trimmingCharacters(in: .whitespacesAndNewlines)
+}
 
 var config: CameraConfig
 if icsee {
     guard args.count >= 3 else { fail(usage) }
     let parts = args[0].split(separator: ":")
     config = CameraConfig(icseeHost: String(parts[0]), port: parts.count > 1 ? UInt16(parts[1]) ?? 34567 : 34567,
-                          username: args[1], password: args[2], hd: !sub)
+                          username: args[1], password: password(args[2]), hd: !sub)
     args.removeFirst(3)
+    if remote || fallback {
+        // Read the serial over the LAN, then go through the iCSee cloud only.
+        do { config.serial = try XMSession.fetchSerial(config); config.remote = true }
+        catch { fail("can't read the serial over the LAN: \(error)\n") }
+        print("[remote] serial read from the camera")
+        // --fallback: pretend to be away from home (unreachable LAN address) and let the session fall back itself.
+        if fallback { config.host = "192.0.2.1"; print("[remote] LAN address replaced with an unreachable one") }
+    }
 } else {
     guard args.count >= 2, let deviceId = UInt32(args[0]) else { fail(usage) }
     config = CameraConfig(deviceId: deviceId, password: args[1], hd: !sub)
@@ -56,6 +74,7 @@ let outPath = args.count > 1 ? args[1] : "probe.h26x"
 
 let session = makeCameraSession(config)
 session.log = { print($0) }
+if remote && !fallback, let xm = session as? XMSession { xm.forcedRoute = .remote }
 
 func day(_ s: String) -> (Int, Int, Int) {
     let p = s.split(separator: "-").compactMap { Int($0) }
@@ -71,6 +90,7 @@ if let light {
         Thread.sleep(forTimeInterval: 3)
         print("[light] sent \(light)")
     } catch { print("[error] \(error)"); exit(1) }
+    session.close()
     exit(0)
 }
 
@@ -86,6 +106,7 @@ if let listDay {
         }
         print("[list] \(list.count) recordings")
     } catch { print("[error] \(error)"); exit(1) }
+    session.close()
     exit(0)
 }
 
@@ -116,6 +137,7 @@ if talkTest {
         print("[error] \(error)")
         exit(1)
     }
+    session.close()
     exit(0)
 }
 

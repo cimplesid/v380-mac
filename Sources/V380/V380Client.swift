@@ -19,6 +19,10 @@ public struct CameraConfig: Codable, Equatable {
     public var username: String = "admin"
     public var password: String
     public var hd: Bool = true
+    /// iCSee only: the camera's cloud serial number (read from the camera over the LAN).
+    public var serial: String = ""
+    /// iCSee only: fall back to the iCSee cloud (by `serial`) when the LAN address can't be reached.
+    public var remote: Bool = false
 
     public static let defaultICSeePort: UInt16 = 34567
 
@@ -43,6 +47,8 @@ public struct CameraConfig: Codable, Equatable {
         username = try c.decodeIfPresent(String.self, forKey: .username) ?? "admin"
         password = try c.decodeIfPresent(String.self, forKey: .password) ?? ""
         hd = try c.decodeIfPresent(Bool.self, forKey: .hd) ?? true
+        serial = try c.decodeIfPresent(String.self, forKey: .serial) ?? ""
+        remote = try c.decodeIfPresent(Bool.self, forKey: .remote) ?? false
     }
 
     /// Identifies the physical camera (ignores login and stream quality).
@@ -132,6 +138,8 @@ public struct MediaFrame {
 /// Protocol details follow github.com/PyanSofyan/V380Decoder.
 public final class V380Session: CameraSession {
     public let config: CameraConfig
+    /// V380 always goes through the V380 cloud relay.
+    public var route: ConnectionRoute? { .remote }
     var socket: TCPSocket?
     var ticket: UInt32 = 0
     var sessionId: UInt32 = 0

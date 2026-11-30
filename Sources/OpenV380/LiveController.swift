@@ -13,6 +13,8 @@ final class LiveController: ObservableObject {
     @Published private(set) var state: State = .idle
     @Published private(set) var detail = ""
     @Published private(set) var fps = 0
+    /// How the camera is reached right now (LAN or internet); nil while not connected.
+    @Published private(set) var route: ConnectionRoute?
     @Published private(set) var videoSize: CGSize?
     @Published private(set) var muted = true
     @Published private(set) var talk: TalkState = .off
@@ -66,7 +68,7 @@ final class LiveController: ObservableObject {
         lock.unlock()
         s?.cancel()
         renderer.clear()
-        DispatchQueue.main.async { self.state = .idle; self.fps = 0 }
+        DispatchQueue.main.async { self.state = .idle; self.fps = 0; self.route = nil }
     }
 
     func setMuted(_ value: Bool) {
@@ -200,6 +202,8 @@ final class LiveController: ObservableObject {
             do {
                 try s.authenticateAnywhere(shouldStop: { !self.current(gen) })
                 guard current(gen) else { break }
+                let route = s.route
+                DispatchQueue.main.async { if self.current(gen) { self.route = route } }
                 setState(.connecting("Starting video…"), gen: gen)
                 let info = try s.startLive()
                 audio.label = "live"

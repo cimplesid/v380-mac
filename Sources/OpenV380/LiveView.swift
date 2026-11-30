@@ -237,6 +237,7 @@ struct LiveView: View {
             if live.state == .live {
                 Text("\(live.detail) · \(live.fps) fps").font(.caption.monospacedDigit())
                     .foregroundStyle(.white.opacity(0.75))
+                if let route = live.route { RouteBadge(route: route) }
             }
         }
         .foregroundStyle(.white)
@@ -388,5 +389,19 @@ struct KeyCatcher: NSViewRepresentable {
     final class Coordinator {
         var monitor: Any?
         deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+    }
+}
+
+/// Shows whether a camera is reached on the local network (red) or over the internet (green).
+struct RouteBadge: View {
+    let route: ConnectionRoute
+
+    var body: some View {
+        Label(route == .local ? "LOCAL" : "REMOTE", systemImage: route == .local ? "wifi" : "globe")
+            .font(.caption2.weight(.bold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(route == .local ? Color.red : Color.green, in: Capsule())
+            .help(route == .local ? "Connected directly on your local network" : "Connected over the internet")
     }
 }

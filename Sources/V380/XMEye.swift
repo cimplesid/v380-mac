@@ -13,6 +13,7 @@ import Foundation
 
 enum XMMessage {
     static let login: UInt16 = 1000
+    static let logout: UInt16 = 1002
     static let keepAlive: UInt16 = 1006
     static let setConfig: UInt16 = 1040
     static let getConfig: UInt16 = 1042
@@ -25,11 +26,13 @@ enum XMMessage {
     static let talkData: UInt16 = 1432
     static let talkClaim: UInt16 = 1434
     static let fileQuery: UInt16 = 1440
+    static let systemInfo: UInt16 = 1020
+    static let changePassword: UInt16 = 1488
 }
 
-/// One logged-in TCP connection to the camera.
+/// One logged-in DVRIP connection to the camera: TCP on the LAN, or an XMCloud stream over the internet.
 final class XMConnection {
-    let socket: TCPSocket
+    let socket: XMByteStream
     private(set) var session: UInt32 = 0
     private(set) var aliveInterval: TimeInterval = 20
     private var sequence: UInt32 = 0
@@ -37,8 +40,12 @@ final class XMConnection {
     private var lastKeepAlive = Date()
     var log: (String) -> Void = { _ in }
 
-    init(host: String, port: UInt16) throws {
-        socket = try TCPSocket(host: host, port: port, timeout: 5)
+    init(host: String, port: UInt16, timeout: TimeInterval = 5) throws {
+        socket = try TCPSocket(host: host, port: port, timeout: timeout)
+    }
+
+    init(stream: XMByteStream) {
+        socket = stream
     }
 
     var sessionHex: String { String(format: "0x%08X", session) }
@@ -81,12 +88,12 @@ final class XMConnection {
 
     func readPacket(timeout: TimeInterval) throws -> Packet {
         var header = [UInt8](repeating: 0, count: 20)
-        try socket.readExact(into: &header, count: 20, timeout: timeout)
+        try socket.readExact(into: &header, offset: 0, count: 20, timeout: timeout)
         guard header[0] == 0xFF else { throw V380Error.badResponse("iCSee packet header \(Array(header.prefix(8)).hex)") }
         let size = Int(header.u32(16))
         guard size <= 16 << 20 else { throw V380Error.badResponse("iCSee packet too large (\(size))") }
         var body = [UInt8](repeating: 0, count: size)
-        if size > 0 { try socket.readExact(into: &body, count: size, timeout: timeout) }
+        if size > 0 { try socket.readExact(into: &body, offset: 0, count: size, timeout: timeout) }
         return Packet(message: header.u16(14), body: body)
     }
 
@@ -167,7 +174,16 @@ final class XMConnection {
     }
 
     func shutdown() { socket.shutdown() }
-    func close() { socket.close() }
+
+    func close() {
+        // Over UDP nothing tells the camera a session is over (no TCP FIN), and it stops taking new cloud
+        // connections once a few stale ones pile up, so log out explicitly and let that get delivered.
+        if let cloud = socket as? XMCloudStream {
+            if session != 0 { try? send(XMMessage.logout, ["Name": "", "SessionID": sessionHex]) }
+            cloud.drain(timeout: 0.6)
+        }
+        socket.close()
+    }
 }
 
 /// Splits the media byte stream into frames.
@@ -280,6 +296,11 @@ public final class XMSession: CameraSession {
     private var lastPTZ = "DirectionUp"
     private var playbackFrom: UInt32 = 0
     private var playbackSegment: RecordingSegment?
+    private var currentRoute: ConnectionRoute?
+    /// The white-light setting read before live started, so light changes can ride the live connection.
+    private var whiteLight: Any?
+    /// Testing: use only this route instead of LAN first, then the cloud.
+    public var forcedRoute: ConnectionRoute?
     private static let controlQueue = DispatchQueue(label: "openv380.icsee.control")
 
     public init(config: CameraConfig) {
@@ -288,19 +309,74 @@ public final class XMSession: CameraSession {
 
     private var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
 
-    /// A fresh, logged-in connection (each job and each side channel gets its own).
+    /// How the session reached the camera (nil until connected).
+    public var route: ConnectionRoute? { lock.lock(); defer { lock.unlock() }; return currentRoute }
+
+    /// A fresh, logged-in connection (each job and each side channel gets its own): the LAN first, then,
+    /// with remote access on, the iCSee cloud by serial number.
     private func connect() throws -> XMConnection {
         let host = config.host.trimmingCharacters(in: .whitespaces)
-        guard !host.isEmpty else { throw V380Error.badResponse("no IP address set for this camera") }
-        let c = try XMConnection(host: host, port: config.port)
-        c.log = log
-        do {
-            try c.login(username: config.username, password: config.password)
-        } catch {
-            c.close()
-            throw error
+        let remote = config.remote && !config.serial.isEmpty
+        var routes: [ConnectionRoute] = []
+        if let forcedRoute { routes = [forcedRoute] } else {
+            if !host.isEmpty { routes.append(.local) }
+            if remote { routes.append(.remote) }
         }
-        return c
+        guard !routes.isEmpty else { throw V380Error.badResponse("no IP address set for this camera") }
+        var lastError: Error = SocketError.closed
+        for route in routes {
+            if isCancelled { throw SocketError.closed }
+            do {
+                let c: XMConnection
+                switch route {
+                case .local:
+                    // Away from home the LAN address just times out; don't wait long when the cloud is next.
+                    c = try XMConnection(host: host, port: config.port, timeout: routes.count > 1 ? 2 : 5)
+                case .remote:
+                    c = XMConnection(stream: try XMCloudStream.open(serial: config.serial, log: log,
+                                                                    shouldStop: { [weak self] in self?.isCancelled ?? true }))
+                }
+                c.log = log
+                do {
+                    try c.login(username: config.username, password: config.password)
+                } catch {
+                    c.close()
+                    throw error
+                }
+                lock.lock(); currentRoute = route; lock.unlock()
+                return c
+            } catch {
+                log("[icsee] \(route == .local ? "LAN" : "cloud") connection failed: \(error)")
+                lastError = error
+            }
+        }
+        throw lastError
+    }
+
+    /// LAN only: logs in and reads the camera's cloud serial number (needed for remote access).
+    public static func fetchSerial(_ config: CameraConfig) throws -> String {
+        let c = try XMConnection(host: config.host.trimmingCharacters(in: .whitespaces), port: config.port)
+        defer { c.close() }
+        try c.login(username: config.username, password: config.password)
+        let reply = try c.requestCommand(XMMessage.systemInfo, "SystemInfo")
+        guard let info = reply["SystemInfo"] as? [String: Any], let serial = info["SerialNo"] as? String, !serial.isEmpty else {
+            throw V380Error.badResponse("camera didn't report a serial number (ret \(XMConnection.ret(reply)))")
+        }
+        return serial
+    }
+
+    /// LAN only: changes the login's password on the camera (the iCSee app then asks for it once).
+    public static func changePassword(_ config: CameraConfig, to newPassword: String) throws {
+        let c = try XMConnection(host: config.host.trimmingCharacters(in: .whitespaces), port: config.port)
+        defer { c.close() }
+        try c.login(username: config.username, password: config.password)
+        let reply = try c.request(XMMessage.changePassword, [
+            "EncryptType": "MD5", "UserName": config.username, "SessionID": c.sessionHex,
+            "PassWord": XMConnection.sofiaHash(config.password), "NewPassWord": XMConnection.sofiaHash(newPassword),
+        ])
+        guard XMConnection.isOK(reply) else {
+            throw V380Error.badResponse("camera refused the new password (ret \(XMConnection.ret(reply)))")
+        }
     }
 
     private func requireConnection() throws -> XMConnection {
@@ -314,7 +390,7 @@ public final class XMSession: CameraSession {
         let c = try connect()
         lock.lock(); connection = c; let wasCancelled = cancelled; lock.unlock()
         if wasCancelled { c.shutdown() }
-        log("[icsee] logged in to \(config.host):\(config.port)")
+        log(route == .remote ? "[icsee] logged in through the iCSee cloud" : "[icsee] logged in to \(config.host):\(config.port)")
     }
 
     public func cancel() {
@@ -331,13 +407,23 @@ public final class XMSession: CameraSession {
 
     public func startLive() throws -> StreamInfo {
         let c = try requireConnection()
+        // Read the light setting now: once video flows, replies on this connection are skipped, and a side
+        // connection costs a whole new login (about 10 s and one of the camera's few cloud slots when remote).
+        if let reply = try? c.requestCommand(XMMessage.getConfig, "Camera.WhiteLight"), XMConnection.isOK(reply) {
+            lock.lock(); whiteLight = reply["Camera.WhiteLight"]; lock.unlock()
+        }
+        // The cloud relay manages about 1 Mbit/s (≈8 fps of the main stream), so remote viewing uses the sub stream.
+        let main = config.hd && route != .remote
         let params: [String: Any] = ["Channel": 0, "CombinMode": "NONE",
-                                     "StreamType": config.hd ? "Main" : "Extra1", "TransMode": "TCP"]
+                                     "StreamType": main ? "Main" : "Extra1", "TransMode": "TCP"]
         let reply = try c.requestCommand(XMMessage.monitorClaim, "OPMonitor", ["Action": "Claim", "Parameter": params])
-        guard XMConnection.isOK(reply) else { throw V380Error.streamRefused(Int32(XMConnection.ret(reply))) }
+        let ret = XMConnection.ret(reply)
+        // Over the cloud the claim can answer 122 and the stream still starts.
+        guard XMConnection.isOK(reply) || ret == 122 else { throw V380Error.streamRefused(Int32(ret)) }
+        if ret == 122 { log("[icsee] monitor claim ret=122, starting anyway") }
         try c.command(XMMessage.monitorStart, "OPMonitor", ["Action": "Start", "Parameter": params])
         parser = XMFrameParser()
-        log("[icsee] live started (\(config.hd ? "main" : "sub") stream)")
+        log("[icsee] live started (\(main ? "main" : "sub") stream)")
         // The real frame size is taken from the H.26x stream, as with V380.
         return StreamInfo(width: 1280, height: 720, deviceVersion: 0, communicationVersion: 0)
     }
@@ -388,13 +474,24 @@ public final class XMSession: CameraSession {
         }
     }
 
-    /// Sets the white light's work mode on a side connection (the live one is busy streaming).
+    /// Sets the white light's work mode: on the live connection when its setting was read at start (the reply is
+    /// skipped by the live reader), otherwise on a side connection.
     public func setLight(_ mode: CameraLight) {
         let workMode: String
         switch mode {
         case .on: workMode = "KeepOpen"
         case .off: workMode = "Close"
         case .auto: workMode = "Auto"
+        }
+        lock.lock(); let live = connection; let cached = whiteLight; lock.unlock()
+        if let live, let cached {
+            let updated = Self.withWorkMode(cached, workMode)
+            lock.lock(); whiteLight = updated; lock.unlock()
+            Self.controlQueue.async { [self] in
+                do { try live.command(XMMessage.setConfig, "Camera.WhiteLight", updated); log("[icsee] light \(workMode) sent") }
+                catch { log("[icsee] light failed: \(error)") }
+            }
+            return
         }
         Self.controlQueue.async { [self] in
             do {
@@ -405,20 +502,23 @@ public final class XMSession: CameraSession {
                 guard XMConnection.isOK(current) else {
                     log("[icsee] camera has no white light setting (ret \(XMConnection.ret(current)))"); return
                 }
-                // Some firmware wraps the setting in a one-element array.
-                let updated: Any
-                if var list = current[name] as? [[String: Any]], !list.isEmpty {
-                    list[0]["WorkMode"] = workMode; updated = list
-                } else {
-                    var dict = current[name] as? [String: Any] ?? [:]
-                    dict["WorkMode"] = workMode; updated = dict
-                }
+                let updated = Self.withWorkMode(current[name] as Any, workMode)
                 let reply = try c.requestCommand(XMMessage.setConfig, name, updated)
                 log("[icsee] light \(workMode) ret=\(XMConnection.ret(reply))")
             } catch {
                 log("[icsee] light failed: \(error)")
             }
         }
+    }
+
+    /// The light setting with a new WorkMode (some firmware wraps it in a one-element array).
+    private static func withWorkMode(_ setting: Any, _ workMode: String) -> Any {
+        if var list = setting as? [[String: Any]], !list.isEmpty {
+            list[0]["WorkMode"] = workMode; return list
+        }
+        var dict = setting as? [String: Any] ?? [:]
+        dict["WorkMode"] = workMode
+        return dict
     }
 
     // MARK: - Talk

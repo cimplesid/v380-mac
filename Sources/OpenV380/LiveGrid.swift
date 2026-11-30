@@ -105,6 +105,7 @@ struct LiveTile: View {
                     Text(name).font(.caption.weight(.semibold)).lineLimit(1)
                     if live.state == .live {
                         Text("\(live.fps) fps").font(.caption2.monospacedDigit()).foregroundStyle(.white.opacity(0.7))
+                        if let route = live.route { RouteBadge(route: route) }
                     }
                     Spacer(minLength: 4)
                     if hovering {

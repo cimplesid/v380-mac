@@ -20,11 +20,21 @@ public protocol TalkChannel: AnyObject {
     func close()
 }
 
+/// How a session reached its camera.
+public enum ConnectionRoute: String {
+    /// Directly on the local network.
+    case local
+    /// Over the internet (a cloud relay or P2P).
+    case remote
+}
+
 /// One connection to a camera, whatever its protocol. Methods block; call them off the main thread
 /// unless noted. A session is used for one job (a live stream, a playback, a listing) and then closed.
 public protocol CameraSession: AnyObject {
     var config: CameraConfig { get }
     var log: (String) -> Void { get set }
+    /// How the camera was reached; nil until connected.
+    var route: ConnectionRoute? { get }
 
     /// Connects and logs in. `shouldStop` bails out between attempts.
     func authenticateAnywhere(shouldStop: () -> Bool) throws
