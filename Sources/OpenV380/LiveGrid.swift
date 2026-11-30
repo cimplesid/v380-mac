@@ -21,11 +21,14 @@ struct LiveGrid: View {
             VStack(spacing: spacing) {
                 ForEach(0..<rows, id: \.self) { row in
                     HStack(spacing: spacing) {
-                        ForEach(cameras.indices.filter { $0 / columns == row }, id: \.self) { index in
-                            let camera = cameras[index]
-                            LiveTile(live: model.liveController(for: camera.id), name: camera.name) {
-                                model.select(.camera(camera.id))
-                            }
+                        // Keyed by camera, not position, so a tile keeps its own video when the order changes.
+                        ForEach(Array(cameras.enumerated()).filter { $0.offset / columns == row }, id: \.element.id) { item in
+                            let camera = item.element
+                            LiveTile(live: model.liveController(for: camera.id), id: camera.id, name: camera.name,
+                                     onOpen: { model.select(.camera(camera.id)) },
+                                     onDropCamera: { dragged in
+                                         withAnimation(.easeInOut(duration: 0.2)) { model.moveCamera(dragged, to: camera.id) }
+                                     })
                             .frame(width: tile.width, height: tile.height)
                         }
                     }
@@ -69,9 +72,13 @@ struct LiveGrid: View {
 /// One camera in the grid: its video, name, and connection state. Always silent.
 struct LiveTile: View {
     @ObservedObject var live: LiveController
+    let id: UUID
     let name: String
     let onOpen: () -> Void
+    /// Another tile was dropped on this one: move that camera here.
+    let onDropCamera: (UUID) -> Void
     @State private var hovering = false
+    @State private var dropTargeted = false
 
     var body: some View {
         ZStack {
@@ -94,9 +101,16 @@ struct LiveTile: View {
                 EmptyView()
             }
 
-            // Catches double-clicks over the video, which would otherwise go to the zoom view.
+            // Catches double-clicks over the video, which would otherwise go to the zoom view, and starts a drag
+            // to reorder the grid (drop on another tile to take its place).
             Color.clear.contentShape(Rectangle())
                 .onTapGesture(count: 2, perform: onOpen)
+                .draggable(id.uuidString) {
+                    Label(name, systemImage: "video.fill")
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(.black.opacity(0.75), in: Capsule())
+                        .foregroundStyle(.white)
+                }
 
             VStack {
                 Spacer()
@@ -122,6 +136,14 @@ struct LiveTile: View {
             }
         }
         .clipped()
+        .overlay {
+            if dropTargeted { Rectangle().strokeBorder(Color.accentColor, lineWidth: 3) }
+        }
+        .dropDestination(for: String.self) { items, _ in
+            guard let dragged = items.first.flatMap(UUID.init(uuidString:)), dragged != id else { return false }
+            onDropCamera(dragged)
+            return true
+        } isTargeted: { dropTargeted = $0 }
         .onHover { hovering = $0 }
         .onAppear { live.renderer.view.resetZoom() }
     }

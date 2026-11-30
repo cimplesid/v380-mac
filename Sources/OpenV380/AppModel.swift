@@ -166,6 +166,36 @@ final class AppModel: ObservableObject {
         refreshStreams()
     }
 
+    /// Moves a camera to `target`'s place. The order is that of the tabs, the grid and keys 1–9, and is saved.
+    func moveCamera(_ id: UUID, to target: UUID) {
+        guard id != target, let from = cameras.firstIndex(where: { $0.id == id }),
+              let to = cameras.firstIndex(where: { $0.id == target }) else { return }
+        var updated = cameras
+        updated.insert(updated.remove(at: from), at: to)
+        saveOrder(updated)
+    }
+
+    /// List-style move (Settings' camera list).
+    func moveCameras(fromOffsets source: IndexSet, toOffset destination: Int) {
+        var updated = cameras
+        let moving = source.sorted().map { updated[$0] }
+        for index in source.sorted(by: >) { updated.remove(at: index) }
+        let insertAt = destination - source.filter { $0 < destination }.count
+        updated.insert(contentsOf: moving, at: max(0, min(insertAt, updated.count)))
+        saveOrder(updated)
+    }
+
+    private func saveOrder(_ updated: [SavedCamera]) {
+        guard updated.map(\.id) != cameras.map(\.id) else { return }
+        do {
+            try SettingsStore.saveCameras(updated)
+            cameras = updated
+            Diag.log("cameras reordered (\(updated.count))")
+        } catch {
+            Diag.log("reorder failed: \(error.localizedDescription)")
+        }
+    }
+
     func remove(_ id: UUID) throws {
         let updated = cameras.filter { $0.id != id }
         try SettingsStore.saveCameras(updated)

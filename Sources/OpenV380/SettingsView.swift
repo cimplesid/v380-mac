@@ -50,6 +50,7 @@ struct SettingsView: View {
                         }
                         .tag(Pane.camera(camera.id))
                     }
+                    .onMove { model.moveCameras(fromOffsets: $0, toOffset: $1) } // drag to reorder
                     if pane == .new {
                         Text("New Camera").italic().tag(Pane.new)
                     }
