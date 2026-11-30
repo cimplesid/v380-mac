@@ -312,15 +312,15 @@ public final class XMSession: CameraSession {
     /// How the session reached the camera (nil until connected).
     public var route: ConnectionRoute? { lock.lock(); defer { lock.unlock() }; return currentRoute }
 
-    /// A fresh, logged-in connection (each job and each side channel gets its own): the LAN first, then,
-    /// with remote access on, the iCSee cloud by serial number.
+    /// A fresh, logged-in connection (each job and each side channel gets its own). With remote access on, the
+    /// iCSee cloud (by serial number) first and the LAN as fallback; otherwise the LAN only.
     private func connect() throws -> XMConnection {
         let host = config.host.trimmingCharacters(in: .whitespaces)
         let remote = config.remote && !config.serial.isEmpty
         var routes: [ConnectionRoute] = []
         if let forcedRoute { routes = [forcedRoute] } else {
-            if !host.isEmpty { routes.append(.local) }
             if remote { routes.append(.remote) }
+            if !host.isEmpty { routes.append(.local) }
         }
         guard !routes.isEmpty else { throw V380Error.badResponse("no IP address set for this camera") }
         var lastError: Error = SocketError.closed
@@ -330,8 +330,7 @@ public final class XMSession: CameraSession {
                 let c: XMConnection
                 switch route {
                 case .local:
-                    // Away from home the LAN address just times out; don't wait long when the cloud is next.
-                    c = try XMConnection(host: host, port: config.port, timeout: routes.count > 1 ? 2 : 5)
+                    c = try XMConnection(host: host, port: config.port)
                 case .remote:
                     c = XMConnection(stream: try XMCloudStream.open(serial: config.serial, log: log,
                                                                     shouldStop: { [weak self] in self?.isCancelled ?? true }))

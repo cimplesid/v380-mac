@@ -113,9 +113,9 @@ In **Settings → Cameras → Add Camera**, set **Camera type** to **iCSee / XME
 - **Device password** — the camera's own password, *not* your iCSee account password. On many
   cameras it is empty.
 
-- **Remote access (away from home)** — optional. OpenV380 always tries the camera's IP address
-  first; with this on, it falls back to the iCSee cloud by the camera's serial number when the
-  camera can't be reached locally. Save once while on the camera's network: OpenV380 reads the
+- **Remote access (away from home)** — optional. With this on, OpenV380 connects through the
+  iCSee cloud by the camera's serial number first, and falls back to the camera's IP address if
+  the cloud can't be reached; with it off, it uses the IP address only. Save once while on the camera's network: OpenV380 reads the
   serial from the camera. The iCSee cloud refuses cameras with an empty password, so if yours has
   none OpenV380 asks for one and sets it (the iCSee phone app then asks for it once).
 

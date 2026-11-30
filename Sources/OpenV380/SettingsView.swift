@@ -242,7 +242,7 @@ struct CameraForm: View {
                     if kind == .v380 {
                         Text("The Device ID is under the camera's name in V380 Pro. The password is the camera's own password, not your V380 account. OpenV380 connects through V380's cloud, so it works from anywhere. Saved in Keychain; only OpenV380 can read it without asking you.")
                     } else {
-                        Text("OpenV380 connects to iCSee cameras directly on your network first. With Remote access on, it falls back to the iCSee cloud (by the camera's serial number, read from the camera when you save) whenever the camera can't be reached locally — e.g. away from home. Remote video uses the SD stream. Find the IP address in iCSee → camera settings → network, or in your router; give the camera a fixed IP there. The username is usually “admin”; the password is the camera's own password, not your iCSee account. Saved in Keychain.")
+                        Text("Without Remote access, OpenV380 connects to iCSee cameras directly on your network. With it on, it connects through the iCSee cloud first (by the camera's serial number, read from the camera when you save) and falls back to your network if the cloud can't be reached. Remote video uses the SD stream and takes about 10 s to start. Find the IP address in iCSee → camera settings → network, or in your router; give the camera a fixed IP there. The username is usually “admin”; the password is the camera's own password, not your iCSee account. Saved in Keychain.")
                     }
                 }
                 .font(.caption).foregroundStyle(.secondary)
