@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Diag.log("OpenV380 \(AppVersion.description) launched")
+        installEditMenu()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = statusItem.button {
             button.image = NSImage(systemSymbolName: "video.fill", accessibilityDescription: "OpenV380")
@@ -27,6 +28,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let args = CommandLine.arguments
         if args.contains("--recordings") { model.setMode(.recordings) }
         if args.contains("--open") || args.contains("--recordings") { showLive() }
+    }
+
+    /// A menu-bar app has no menu bar, but text fields get ⌘X/⌘C/⌘V/⌘A/⌘Z from the main menu's key
+    /// equivalents. This menu is never shown; it only makes those shortcuts work (e.g. pasting a password).
+    private func installEditMenu() {
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let editItem = NSMenuItem(title: "Edit", action: nil, keyEquivalent: "")
+        editItem.submenu = edit
+        let main = NSMenu()
+        main.addItem(NSMenuItem(title: "OpenV380", action: nil, keyEquivalent: "")) // app menu slot
+        main.addItem(editItem)
+        NSApp.mainMenu = main
     }
 
     @objc private func statusClicked() {
