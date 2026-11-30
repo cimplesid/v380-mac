@@ -6,7 +6,11 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 MODE="${1:-dev}"
-VERSION="1.0"
+# Version: edit the VERSION file (semver) when releasing. Build number = commit count, so every commit is newer.
+VERSION=$(tr -d '[:space:]' < VERSION)
+BUILD=$(git rev-list --count HEAD)
+COMMIT=$(git rev-parse --short HEAD)
+[ -n "$(git status --porcelain)" ] && COMMIT="$COMMIT-dirty"
 
 swift build -c release --product OpenV380
 
@@ -48,6 +52,10 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
+plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP/Contents/Info.plist"
+plutil -replace CFBundleVersion -string "$BUILD" "$APP/Contents/Info.plist"
+plutil -replace OpenV380Commit -string "$COMMIT" "$APP/Contents/Info.plist"
+echo "Version $VERSION ($BUILD, $COMMIT)"
 
 # The hardened runtime blocks the microphone unless the app declares it.
 ENTITLEMENTS="build/OpenV380.entitlements"

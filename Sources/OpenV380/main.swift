@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var sizeObserver: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Diag.log("OpenV380 \(AppVersion.description) launched")
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = statusItem.button {
             button.image = NSImage(systemSymbolName: "video.fill", accessibilityDescription: "OpenV380")
@@ -32,6 +33,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let event = NSApp.currentEvent
         if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
             let menu = NSMenu()
+            menu.addItem(withTitle: "OpenV380 \(AppVersion.description)", action: nil, keyEquivalent: "").isEnabled = false
+            menu.addItem(.separator())
             menu.addItem(withTitle: "Show Live View", action: #selector(showLiveAction), keyEquivalent: "")
             menu.addItem(withTitle: "Show Recordings", action: #selector(showRecordingsAction), keyEquivalent: "")
             menu.addItem(.separator())
