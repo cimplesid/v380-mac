@@ -1,9 +1,12 @@
-# OpenV380 — a fast, native macOS app for V380 / V380 Pro and iCSee cameras
+# OpenV380 — V380 Pro & iCSee / XMEye camera app for Mac
 
-OpenV380 is a lightweight macOS menu-bar app for **V380** and **V380 Pro** IP cameras
-(Macrovideo / `*.nvdvr.net` devices). One click gives you the **live feed**; another
-gives you the **SD-card recordings** — with a real timeline, playback, fast scan, PTZ,
-and the camera's light. No ads, no account login, no slow splash screen.
+**Watch your V380, V380 Pro, iCSee and XMEye security cameras on a Mac.** OpenV380 is a free,
+open-source, native macOS menu-bar app: live view, SD-card recordings, playback, clip download,
+PTZ, the camera light and two-way talk, with no phone needed and no ads.
+
+It covers **V380** and **V380 Pro** IP cameras (Macrovideo / `*.nvdvr.net` devices). One click
+gives you the **live feed**; another gives you the **SD-card recordings**, with a real timeline,
+playback, fast scan, PTZ and the camera's light. No ads, no account login, no slow splash screen.
 
 It talks to the camera the same way the official app does — over V380's cloud relay —
 so it works **from anywhere with an internet connection**, not just on your home Wi-Fi.
@@ -30,12 +33,13 @@ directly on your local network, or from anywhere through the iCSee cloud. See [i
 - ✅ **Works from anywhere** — connects through V380's cloud with just your Device ID + password, no LAN requirement, no RTSP/ONVIF setup, no account
 - ✅ **Private by design** — credentials stay in the macOS Keychain; video streams to memory and is never written to disk (except clips you explicitly export)
 
-- ✅ **iCSee / XMEye cameras** — live, recordings, playback, downloads, PTZ, light, audio and talk, on the local network or remotely
+- ✅ **iCSee / XMEye cameras** (Xiongmai): live, recordings, playback, downloads, PTZ, light, audio and talk
+- ✅ **iCSee from anywhere**: connects through the iCSee cloud by serial number (P2P or relay), with a **LOCAL** (red) / **REMOTE** (green) badge
+- ✅ **Password setup for iCSee**: cameras that ship without a password get a popup to set one (needed for remote access)
 
 Roadmap:
 
-- ✅ **iCSee over the internet** — XMCloud by serial number (P2P or relay), with a LOCAL (red) / REMOTE (green) badge
-- ⬜ Live audio (currently encrypted with an uncracked key on the tested model)
+- ⬜ V380 live audio (encrypted with an uncracked key on the tested model)
 
 ## Download
 
@@ -46,10 +50,11 @@ Keychain, entered on first run.
 
 ## Requirements
 
-- macOS 13 or later
+- macOS 13 or later (Apple Silicon or Intel)
 - Swift toolchain (Xcode command-line tools) to build
-- Your camera's **Device ID** and **device password** (shown in the V380 Pro app under the
-  camera's name — this is the camera's own password, **not** your V380 account password)
+- **V380:** your camera's **Device ID** and **device password** (shown in the V380 Pro app under
+  the camera's name; this is the camera's own password, **not** your V380 account password)
+- **iCSee / XMEye:** the camera's IP address on your network (see [iCSee cameras](#icsee-cameras))
 
 ## Build & install
 
@@ -205,6 +210,35 @@ U=admin; IP=192.168.1.50
 .build/debug/v380probe --icsee $IP $U @~/cam-pass.txt 30 r.h264 --remote    # cloud only (serial read over LAN)
 .build/debug/v380probe --icsee $IP $U @~/cam-pass.txt 30 r.h264 --fallback  # simulate being away from home
 ```
+
+## FAQ
+
+**Is there a V380 Pro app for Mac?**
+Not an official one; V380 Pro is a phone app. OpenV380 is a native macOS app that connects to the
+same cameras with the same Device ID and password, through V380's cloud, so it works from anywhere.
+
+**How do I watch an iCSee or XMEye camera on a Mac?**
+Add it in OpenV380 as **iCSee / XMEye** with its IP address. Turn on **Remote access** to watch it
+away from home through the iCSee cloud. See [iCSee cameras](#icsee-cameras).
+
+**Can I watch the camera without the phone app?**
+Yes. Once it's set up with the phone app (Wi-Fi pairing), OpenV380 needs only the camera's login.
+
+**Can I download SD-card recordings to my Mac?**
+Yes. Save a clip or a whole date range as standard `.mp4` files without re-encoding.
+
+**Does it need RTSP, ONVIF, port forwarding or a VPN?**
+No. V380 cameras go through V380's cloud, and iCSee cameras through the iCSee cloud (or directly
+on your network).
+
+**Is it free? Does it collect data?**
+It's free and MIT-licensed. Logins stay in your Mac's Keychain, and it has no analytics or
+accounts of its own.
+
+**Which cameras work?**
+Cameras managed with the **V380 / V380 Pro** app (Macrovideo), and cameras managed with **iCSee**
+or **XMEye** (Xiongmai firmware, DVRIP on port 34567). Many brands sell these under their own
+names: if the phone app is V380 Pro, iCSee or XMEye, it should work.
 
 ## Troubleshooting
 
