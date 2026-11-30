@@ -11,6 +11,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var hotKey: HotKey?
     private let model = AppModel(cameras: SettingsStore.loadCameras())
     private var sizeObserver: AnyCancellable?
+    private var viewObserver: AnyCancellable?
+    /// Which view the live panel shows ("live", "grid" or "recordings"); each remembers its own frame.
+    private var panelView = "live"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Diag.log("OpenV380 \(AppVersion.description) launched")
@@ -110,12 +113,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             onPinChange: { [weak panel] pinned in panel?.level = pinned ? .floating : .normal },
             onSettings: { [weak self] in self?.showSettings() }
         ))
-        panel.setFrameAutosaveName("OpenV380Live")
-        if !panel.setFrameUsingName("OpenV380Live") {
+        panelView = currentPanelView()
+        if !WindowFrames.restore(panel, as: panelView), !panel.setFrameUsingName("OpenV380Live") { // older builds' single frame
             if let screen = NSScreen.main?.visibleFrame {
                 panel.setFrameOrigin(NSPoint(x: screen.maxX - 660, y: screen.maxY - 380))
             }
         }
+        // Live, grid and recordings each keep their own place and size: save the one being left, restore the next.
+        // (Subscribed before the size observer below, so a camera's aspect ratio is applied after the restore.)
+        viewObserver = Publishers.CombineLatest(model.$mode, model.$selection)
+            .map { [weak self] _, _ in self?.currentPanelView() ?? "live" }
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self, weak panel] view in
+                guard let self, let panel, view != self.panelView else { return }
+                WindowFrames.save(panel, as: self.panelView)
+                self.panelView = view
+                WindowFrames.restore(panel, as: view)
+            }
         // Match the window to the camera picture once its size is known; the grid fits any window shape (nil).
         sizeObserver = model.$selection
             .map { [weak self] selection -> AnyPublisher<CGSize?, Never> in
@@ -147,7 +162,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return panel
     }
 
+    private func currentPanelView() -> String {
+        if model.mode == .recordings { return "recordings" }
+        if case .grid = model.selection { return "grid" }
+        return "live"
+    }
+
+    private func rememberFrame(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow else { return }
+        if window === panel { WindowFrames.save(window, as: panelView) }
+        if window === settingsWindow { WindowFrames.save(window, as: "settings", originOnly: true) }
+    }
+
+    func windowDidMove(_ notification: Notification) { rememberFrame(notification) }
+    func windowDidEndLiveResize(_ notification: Notification) { rememberFrame(notification) }
+    func windowDidResize(_ notification: Notification) { rememberFrame(notification) }
+
     func windowWillClose(_ notification: Notification) {
+        rememberFrame(notification)
         // Closing the live window drops the connection so the camera's Wi-Fi is not kept busy.
         if (notification.object as? NSWindow) === panel { model.windowClosed() }
         // Rebuild settings each time so it always shows the saved values.
@@ -178,7 +210,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             DispatchQueue.main.async { self.showSettings() }
         }))
         if let hosting = window.contentView { window.setContentSize(hosting.fittingSize) }
-        window.center()
+        if !WindowFrames.restore(window, as: "settings", originOnly: true) { window.center() }
         settingsWindow = window
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
@@ -190,3 +222,39 @@ let delegate = AppDelegate()
 app.delegate = delegate
 app.setActivationPolicy(.accessory)
 app.run()
+
+/// Remembers where each window (and each view of the live panel) was, across launches.
+enum WindowFrames {
+    private static func key(_ name: String) -> String { "frame.\(name)" }
+
+    static func save(_ window: NSWindow, as name: String, originOnly: Bool = false) {
+        guard window.isVisible, !window.styleMask.contains(.fullScreen) else { return }
+        let frame = window.frame
+        // Keep the top-left corner for fixed-size windows whose height changes with their content.
+        let value = originOnly ? NSStringFromPoint(NSPoint(x: frame.minX, y: frame.maxY)) : NSStringFromRect(frame)
+        UserDefaults.standard.set(value, forKey: key(name))
+    }
+
+    /// Applies the saved frame if it still fits on a connected display; false when there is none to apply.
+    @discardableResult
+    static func restore(_ window: NSWindow, as name: String, originOnly: Bool = false) -> Bool {
+        guard let value = UserDefaults.standard.string(forKey: key(name)) else { return false }
+        var frame = window.frame
+        if originOnly {
+            let topLeft = NSPointFromString(value)
+            frame.origin = NSPoint(x: topLeft.x, y: topLeft.y - frame.height)
+        } else {
+            frame = NSRectFromString(value)
+            guard frame.width >= window.minSize.width, frame.height >= 100 else { return false }
+        }
+        // A display may have been unplugged since: insist that a good part of the title bar is visible somewhere.
+        let titleBar = NSRect(x: frame.minX, y: frame.maxY - 30, width: frame.width, height: 30)
+        let visible = NSScreen.screens.contains { screen in
+            let overlap = screen.visibleFrame.intersection(titleBar)
+            return overlap.width >= min(120, frame.width / 2) && overlap.height >= 10
+        }
+        guard visible else { return false }
+        window.setFrame(frame, display: true)
+        return true
+    }
+}

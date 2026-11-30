@@ -201,9 +201,15 @@ final class VideoLayerView: NSView {
         pan.y = min(max(pan.y, -maxY), maxY)
     }
 
-    func setZoom(_ newValue: CGFloat) {
+    /// Zooms, keeping the picture under `anchor` (view coordinates; nil = centre) where it is.
+    func setZoom(_ newValue: CGFloat, anchor: CGPoint? = nil) {
         let clamped = min(max(newValue, 1), 8)
         guard clamped != zoom else { return }
+        if let anchor {
+            let offset = CGPoint(x: anchor.x - bounds.midX, y: anchor.y - bounds.midY)
+            pan = CGPoint(x: offset.x - (offset.x - pan.x) * clamped / zoom,
+                          y: offset.y - (offset.y - pan.y) * clamped / zoom)
+        }
         zoom = clamped
         if zoom == 1 { pan = .zero }
         applyTransform()
@@ -214,13 +220,43 @@ final class VideoLayerView: NSView {
 
     // MARK: - Gestures
 
-    override func magnify(with event: NSEvent) {
-        setZoom(zoom * (1 + event.magnification))
+    /// Trackpad pinch / smart zoom and scroll arrive through a window-level monitor: SwiftUI's hosting view
+    /// doesn't reliably pass gesture events down to an AppKit view embedded in it (clicks and drags do arrive).
+    private var gestureMonitor: Any?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            guard gestureMonitor == nil else { return }
+            gestureMonitor = NSEvent.addLocalMonitorForEvents(matching: [.magnify, .smartMagnify, .scrollWheel]) { [weak self] event in
+                guard let self, let point = self.pointIfOver(event) else { return event }
+                switch event.type {
+                case .magnify:
+                    self.setZoom(self.zoom * (1 + event.magnification), anchor: point)
+                case .smartMagnify:
+                    if self.zoom > 1.01 { self.resetZoom() } else { self.setZoom(2, anchor: point) }
+                default:
+                    // Scroll to zoom (mouse wheel or two-finger scroll).
+                    let delta = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY * 0.006 : event.scrollingDeltaY * 0.06
+                    self.setZoom(self.zoom * (1 + delta), anchor: point)
+                }
+                return nil
+            }
+        } else if let gestureMonitor {
+            NSEvent.removeMonitor(gestureMonitor)
+            self.gestureMonitor = nil
+        }
     }
 
-    override func scrollWheel(with event: NSEvent) {
-        // Scroll to zoom (works with a mouse wheel too).
-        setZoom(zoom * (1 + event.scrollingDeltaY * 0.006))
+    deinit {
+        if let gestureMonitor { NSEvent.removeMonitor(gestureMonitor) }
+    }
+
+    /// The event's location in this view, if it happened over this (visible) video.
+    private func pointIfOver(_ event: NSEvent) -> CGPoint? {
+        guard let window, event.window === window, !isHiddenOrHasHiddenAncestor, window.isVisible else { return nil }
+        let point = convert(event.locationInWindow, from: nil)
+        return bounds.contains(point) ? point : nil
     }
 
     override func mouseDown(with event: NSEvent) {

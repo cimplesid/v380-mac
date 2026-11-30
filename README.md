@@ -25,7 +25,8 @@ directly on your local network, or from anywhere through the iCSee cloud. See [i
 - ✅ **Fast playback** — **1×–32×** (16×/32× scan by keyframes)
 - ✅ **Download a clip** as a standard **.mp4** — 15s / 30s / 1m / 5m, a **custom length** (decimals like 2.5 min), or to the end. No re-encoding, so it's fast and lossless
 - ✅ **Bulk download a date range** — every recording across the dates you pick, saved as individual `.mp4` files into a folder (resumable — it skips files already downloaded)
-- ✅ **Digital zoom & pan** on live and recordings — pinch/scroll to zoom, drag to pan, double-click to reset
+- ✅ **Digital zoom & pan** on live, grid and recordings: pinch or scroll to zoom (toward the cursor), two-finger double-tap for 2×, drag to pan, double-click to reset
+- ✅ **Windows remember their place**: the live view, camera grid, recordings and Settings each reopen where you left them
 - ✅ **PTZ** (pan/tilt) via a press-and-hold d-pad, for cameras with motors
 - ✅ **Camera light** (white LED / floodlight) toggle
 - ✅ **Mute / unmute** live audio (off by default)
