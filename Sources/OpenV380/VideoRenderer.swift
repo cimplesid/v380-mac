@@ -254,6 +254,11 @@ final class VideoRenderer {
 
     var codecName: String? { converter.codec?.rawValue }
 
+    /// Called on the render queue with the picture size from the stream's SPS whenever the decoder format changes.
+    /// Authoritative: some cameras (iCSee) don't report a size, and dual-lens models send tall stacked frames.
+    var onDimensions: ((CGSize) -> Void)?
+    private var reportedFormat: CMVideoFormatDescription? // render queue only
+
     /// Decoder health for diagnostics logs (no image content).
     var statusDescription: String {
         let layer = view.displayLayer
@@ -273,6 +278,11 @@ final class VideoRenderer {
             }
             guard let sample = converter.sampleBuffer(from: annexB, isKeyFrame: isKeyFrame) else { return }
             layer.enqueue(sample)
+            if let fd = converter.formatDescription, fd !== reportedFormat {
+                reportedFormat = fd
+                let d = CMVideoFormatDescriptionGetDimensions(fd)
+                if d.width > 0, d.height > 0 { onDimensions?(CGSize(width: Int(d.width), height: Int(d.height))) }
+            }
         }
     }
 

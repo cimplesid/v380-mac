@@ -531,7 +531,7 @@ public final class XMSession: CameraSession {
 
     public func receivePlayback(_ onFrame: (MediaFrame) -> Void) throws {
         let c = try requireConnection()
-        var started = false
+        var started = false, loggedFirst = false
         var delivered = 0
         while !isCancelled {
             try c.keepAliveIfDue()
@@ -545,6 +545,10 @@ public final class XMSession: CameraSession {
             if p.body.isEmpty { log("[icsee] playback finished"); return } // an empty packet marks the end
             parser.append(p.body)
             while let frame = parser.next() {
+                if delivered == 0, !loggedFirst, frame.kind == .video {
+                    loggedFirst = true // shows whether the firmware honoured StartTime or sent the file from its start
+                    log("[icsee] camera sent first frame at \(Self.cameraTimeString(UInt32(clamping: frame.timestamp / 1000)))")
+                }
                 if !started {
                     // Start at the first keyframe at (or just before) the requested time.
                     guard frame.kind == .video, frame.isKeyFrame, frame.timestamp / 1000 + 2 >= UInt64(playbackFrom) else { continue }

@@ -9,10 +9,11 @@ import V380
 //   --talk               play a short chime on the camera's speaker instead of recording video
 //   --list YYYY-MM-DD    list SD-card recordings for that day
 //   --play YYYY-MM-DD    play the day's first recording into the output file
+//   --seek N             with --play: start N seconds in (first recording long enough)
 //   --light on|off       switch the white light, then exit
 //   --ptz left|right|up|down   during live: move for 1 s, then stop
 let usage = """
-usage: v380probe <deviceId> <password> [seconds] [outfile] [--sd] [--talk] [--list|--play YYYY-MM-DD] [--light on|off]
+usage: v380probe <deviceId> <password> [seconds] [outfile] [--sd] [--talk] [--list|--play YYYY-MM-DD [--seek N]] [--light on|off]
        v380probe --icsee <ip[:port]> <user> <password> [seconds] [outfile] [same options]
 
 """
@@ -35,6 +36,7 @@ func fail(_ message: String) -> Never {
 }
 
 let listDay = option("--list"), playDay = option("--play"), light = option("--light"), ptz = option("--ptz")
+let seek = option("--seek").flatMap { UInt32($0) } ?? 0
 let sub = flag("--sd"), talkTest = flag("--talk"), icsee = flag("--icsee")
 
 var config: CameraConfig
@@ -131,8 +133,9 @@ do {
     print(String(format: "[time] auth %.2fs", Date().timeIntervalSince(t0)))
     if let playDay {
         let (y, m, d) = day(playDay)
-        guard let first = try session.listRecordings(year: y, month: m, day: d).first else { fail("no recordings that day\n") }
-        _ = try session.startPlayback(first, from: first.start)
+        let all = try session.listRecordings(year: y, month: m, day: d)
+        guard let first = all.first(where: { $0.end > $0.start + seek }) else { fail("no recording that day longer than \(seek)s\n") }
+        _ = try session.startPlayback(first, from: first.start + seek)
     } else {
         let info = try session.startLive()
         print(String(format: "[time] stream ready %.2fs  %dx%d", Date().timeIntervalSince(t0), info.width, info.height))

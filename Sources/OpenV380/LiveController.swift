@@ -39,6 +39,12 @@ final class LiveController: ObservableObject {
     /// The config of the stream that was last started and not stopped since. Main queue only.
     private(set) var activeConfig: CameraConfig?
 
+    init() {
+        renderer.onDimensions = { [weak self] size in
+            DispatchQueue.main.async { self?.videoSize = size }
+        }
+    }
+
     func start(_ config: CameraConfig) {
         stop()
         activeConfig = config
@@ -199,7 +205,8 @@ final class LiveController: ObservableObject {
                 audio.label = "live"
                 audio.resetStream()
                 DispatchQueue.main.async {
-                    if self.current(gen) { self.videoSize = CGSize(width: info.width, height: info.height) }
+                    // Only a hint until the decoder reports the real size (iCSee sends none); don't let a reconnect undo it.
+                    if self.current(gen), self.videoSize == nil { self.videoSize = CGSize(width: info.width, height: info.height) }
                 }
                 var frames = 0, seconds = 0, window = Date(), gotFirst = false
                 try s.receiveFrames { [weak self] frame in
@@ -222,7 +229,8 @@ final class LiveController: ObservableObject {
                         DispatchQueue.main.async {
                             guard self.current(gen) else { return }
                             self.fps = f
-                            self.detail = "\(info.width)×\(info.height)\(codec)"
+                            let size = self.videoSize.map { "\(Int($0.width))×\(Int($0.height))" } ?? "\(info.width)×\(info.height)"
+                            self.detail = size + codec
                         }
                     }
                 }
