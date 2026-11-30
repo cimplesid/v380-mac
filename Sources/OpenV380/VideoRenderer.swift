@@ -188,7 +188,11 @@ final class VideoLayerView: NSView {
         clampPan()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        displayLayer.frame = bounds
+        // Not `frame`: under a zoom transform, setting frame shrinks the layer to compensate, which undid each
+        // zoom step (the badge said 2.4× while the picture stayed about the same). Bounds and position aren't
+        // affected by the transform.
+        displayLayer.bounds = CGRect(origin: .zero, size: bounds.size)
+        displayLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
         displayLayer.setAffineTransform(CGAffineTransform(translationX: pan.x, y: pan.y).scaledBy(x: zoom, y: zoom))
         CATransaction.commit()
     }
