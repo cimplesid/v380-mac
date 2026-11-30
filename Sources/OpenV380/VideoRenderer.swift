@@ -309,6 +309,12 @@ final class VideoRenderer {
         }
     }
 
+    /// Whether the video view is on screen, for diagnostics (e.g. after reordering the grid). Main thread only.
+    var attachmentDescription: String {
+        guard let window = view.window else { return "detached" }
+        return "shown=\(window.isVisible && !view.isHiddenOrHasHiddenAncestor) \(Int(view.bounds.width))x\(Int(view.bounds.height))"
+    }
+
     func enqueue(_ annexB: [UInt8], isKeyFrame: Bool) {
         queue.async { [self] in
             let layer = view.displayLayer

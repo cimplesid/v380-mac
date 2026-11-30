@@ -138,6 +138,13 @@ public struct MediaFrame {
 /// Protocol details follow github.com/PyanSofyan/V380Decoder.
 public final class V380Session: CameraSession {
     public let config: CameraConfig
+    /// Whether the live stream requested is HD (the SD stream can be swapped for HD, see `hdOnly`).
+    private var streamIsHD = true
+    /// Cameras whose SD stream turned out undecodable this run; they get HD instead.
+    private static var hdOnly = Set<UInt32>()
+    private static let hdOnlyLock = NSLock()
+    private static func markHDOnly(_ id: UInt32) { hdOnlyLock.lock(); hdOnly.insert(id); hdOnlyLock.unlock() }
+    private static func isHDOnly(_ id: UInt32) -> Bool { hdOnlyLock.lock(); defer { hdOnlyLock.unlock() }; return hdOnly.contains(id) }
     /// V380 always goes through the V380 cloud relay.
     public var route: ConnectionRoute? { .remote }
     var socket: TCPSocket?
@@ -373,7 +380,8 @@ public final class V380Session: CameraSession {
         cmd.putU32(config.deviceId, at: 62)
         cmd.putU32(ticket, at: 66)
         cmd.putU32(sessionId, at: 70)
-        cmd.putU32(config.hd ? 1 : 0, at: 74)
+        streamIsHD = config.hd || Self.isHDOnly(config.deviceId)
+        cmd.putU32(streamIsHD ? 1 : 0, at: 74)
         cmd[78] = 20
         cmd.putU32(1, at: 79)
         try s.write(cmd)
@@ -403,6 +411,7 @@ public final class V380Session: CameraSession {
     public func receiveFrames(_ onFrame: (MediaFrame) -> Void) throws {
         guard let s = socket else { throw SocketError.closed }
         let decrypt = deviceVersion > 30
+        var loggedUndecodable = false, undecodable = 0
         var header = [UInt8](repeating: 0, count: 12)
         var chunk = [UInt8](repeating: 0, count: 65536)
         var video: [UInt8] = [], videoTotal: UInt16 = 0
@@ -429,12 +438,26 @@ public final class V380Session: CameraSession {
                 guard video.count > 16 else { continue }
 
                 var payload = Array(video[16...])
+                let raw = payload
                 if decrypt {
                     if communicationVersion == 21 { decryptPre2k(&payload) } else { decryptVideo(&payload) }
                 }
                 guard let start = Self.findStartCode(payload) else {
-                    log("[video] no start code, len=\(payload.count)"); continue
+                    undecodable += 1
+                    if !loggedUndecodable {
+                        loggedUndecodable = true
+                        log("[video] undecodable \(streamIsHD ? "HD" : "SD") frame type=\(type) len=\(payload.count) raw=\(Array(raw.prefix(16)).hex)")
+                    }
+                    // Seen on a V380 whose SD stream (frame types 0x28/0x29) uses a key we don't know while HD
+                    // decodes fine: switch this camera to HD and let the caller reconnect.
+                    if !streamIsHD && undecodable >= 15 {
+                        Self.markHDOnly(config.deviceId)
+                        log("[video] SD stream can't be decoded; using HD for this camera")
+                        throw V380Error.badResponse("this camera's SD stream can't be decoded; reconnecting in HD")
+                    }
+                    continue
                 }
+                undecodable = 0
                 if start > 0 { payload.removeFirst(start) }
                 onFrame(MediaFrame(kind: .video, isKeyFrame: type == 0x00 || type == 0x28,
                                    timestamp: video.u64(8), frameRate: video.u16(6), payload: payload))

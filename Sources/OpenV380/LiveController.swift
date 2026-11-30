@@ -228,7 +228,10 @@ final class LiveController: ObservableObject {
                         let codec = self.renderer.codecName.map { " · \($0)" } ?? ""
                         seconds += 1
                         if seconds % 5 == 1 {
-                            Diag.log("live \(info.width)x\(info.height)\(codec) fps=\(f) layer=\(self.renderer.statusDescription)")
+                            let layer = self.renderer.statusDescription
+                            DispatchQueue.main.async {
+                                Diag.log("live \(info.width)x\(info.height)\(codec) fps=\(f) layer=\(layer) \(self.renderer.attachmentDescription)")
+                            }
                         }
                         DispatchQueue.main.async {
                             guard self.current(gen) else { return }
