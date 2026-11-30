@@ -8,8 +8,8 @@ and the camera's light. No ads, no account login, no slow splash screen.
 It talks to the camera the same way the official app does — over V380's cloud relay —
 so it works **from anywhere with an internet connection**, not just on your home Wi-Fi.
 
-It also supports **iCSee / XMEye** cameras (Xiongmai firmware) on your local network — same
-features, connected directly by IP address. See [iCSee cameras](#icsee-cameras).
+It also supports **iCSee / XMEye** cameras (Xiongmai firmware) — same features, connected
+directly on your local network, or from anywhere through the iCSee cloud. See [iCSee cameras](#icsee-cameras).
 
 > Not affiliated with, endorsed by, or connected to V380, Macrovideo, iCSee, Xiongmai, or any camera
 > manufacturer. These names are used only to describe the cameras this app interoperates with.
@@ -30,11 +30,11 @@ features, connected directly by IP address. See [iCSee cameras](#icsee-cameras).
 - ✅ **Works from anywhere** — connects through V380's cloud with just your Device ID + password, no LAN requirement, no RTSP/ONVIF setup, no account
 - ✅ **Private by design** — credentials stay in the macOS Keychain; video streams to memory and is never written to disk (except clips you explicitly export)
 
-- ✅ **iCSee / XMEye cameras** on the local network — live, recordings, playback, downloads, PTZ, light, audio and talk
+- ✅ **iCSee / XMEye cameras** — live, recordings, playback, downloads, PTZ, light, audio and talk, on the local network or remotely
 
 Roadmap:
 
-- ⬜ iCSee over the internet (XMCloud P2P by serial number) — LAN / VPN only for now
+- ✅ **iCSee over the internet** — XMCloud by serial number (P2P or relay), with a LOCAL (red) / REMOTE (green) badge
 - ⬜ Live audio (currently encrypted with an uncracked key on the tested model)
 
 ## Download
@@ -113,8 +113,16 @@ In **Settings → Cameras → Add Camera**, set **Camera type** to **iCSee / XME
 - **Device password** — the camera's own password, *not* your iCSee account password. On many
   cameras it is empty.
 
-The Mac must be on the same network as the camera (or reach it over a VPN / port forward):
-unlike V380, iCSee's cloud (XMCloud P2P) has no open implementation yet.
+- **Remote access (away from home)** — optional. OpenV380 always tries the camera's IP address
+  first; with this on, it falls back to the iCSee cloud by the camera's serial number when the
+  camera can't be reached locally. Save once while on the camera's network: OpenV380 reads the
+  serial from the camera. The iCSee cloud refuses cameras with an empty password, so if yours has
+  none OpenV380 asks for one and sets it (the iCSee phone app then asks for it once).
+
+The live view shows **LOCAL** (red) or **REMOTE** (green). Remote viewing uses the SD stream: the
+cloud relay manages about 1 Mbit/s. Connecting remotely takes about 10 s. The camera allows only a
+few remote sessions at once, and a closed one lingers for about 35 s, so rapid reconnects can be
+refused for a minute.
 
 How it works: iCSee cameras speak Xiongmai's **DVRIP / Sofia** protocol on TCP `34567` — a
 20-byte header followed by JSON commands, with MD5-based "Sofia" password hashing. Live video
@@ -138,7 +146,7 @@ swift build
 ## Troubleshooting
 
 **iCSee: "Can't reach the camera"** — check the IP address and that the Mac is on the same
-network. **"Locked this Mac out"** — too many wrong passwords; wait a few minutes or reboot
+network, or turn on Remote access. **"Busy with other remote connections"** — wait a minute. **"Locked this Mac out"** — too many wrong passwords; wait a few minutes or reboot
 the camera.
 
 **Login fails, "wrong password", or it's stuck on "camera appears offline" (code 1002):**
@@ -159,6 +167,7 @@ Built on the reverse-engineering work of others, with thanks:
 - [prsyahmi/v380](https://github.com/prsyahmi/v380)
 - [felipemarques/camera-v380decoder](https://github.com/felipemarques/camera-v380decoder)
 - [OpenIPC/python-dvr](https://github.com/OpenIPC/python-dvr) and [AlexxIT/go2rtc](https://github.com/AlexxIT/go2rtc) (iCSee / DVRIP)
+- [ramazansancar/xmeye-wrapper](https://github.com/ramazansancar/xmeye-wrapper) (iCSee cloud / XMCloud NAT and XMIP)
 
 ## License
 
