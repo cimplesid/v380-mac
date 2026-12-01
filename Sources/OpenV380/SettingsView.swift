@@ -260,7 +260,7 @@ struct CameraForm: View {
                 Toggle("Show in the All view", isOn: $showInGrid)
                     .help("Turn off to leave this camera out of the All grid (e.g. while it's unplugged). It stays in the tabs.")
                 TextField("Username", text: $username)
-                SecureField("Device password", text: $password, prompt: kind == .icsee ? Text("Often empty") : nil)
+                PasswordField(title: "Device password", text: $password, prompt: kind == .icsee ? Text("Often empty") : nil)
                 if kind == .icsee {
                     TextField("Serial number", text: $serial,
                               prompt: Text(remote ? "Read from the camera on Save, or type it" : "Optional"))
@@ -529,6 +529,7 @@ struct SetPasswordSheet: View {
 
     @State private var first = ""
     @State private var second = ""
+    @State private var reveal = false
     @State private var generated: String?
     @State private var copied = false
     @State private var busy = false
@@ -547,8 +548,17 @@ struct SetPasswordSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             VStack(spacing: 8) {
-                SecureField("New password", text: $first)
-                SecureField("Repeat password", text: $second)
+                if reveal {
+                    TextField("New password", text: $first)
+                    TextField("Repeat password", text: $second)
+                } else {
+                    SecureField("New password", text: $first)
+                    SecureField("Repeat password", text: $second)
+                }
+                HStack {
+                    Toggle("Show passwords", isOn: $reveal).toggleStyle(.checkbox)
+                    Spacer()
+                }
             }
             .textFieldStyle(.roundedBorder)
 
@@ -665,5 +675,33 @@ struct DetectedList: View {
         }
         if c.serial != nil { parts.append("serial found") }
         return parts.joined(separator: " · ")
+    }
+}
+
+/// A password row with an eye button to show or hide what's typed.
+struct PasswordField: View {
+    let title: String
+    @Binding var text: String
+    var prompt: Text? = nil
+    @State private var revealed = false
+
+    var body: some View {
+        LabeledContent(title) {
+            HStack(spacing: 6) {
+                Group {
+                    if revealed {
+                        TextField(title, text: $text, prompt: prompt)
+                    } else {
+                        SecureField(title, text: $text, prompt: prompt)
+                    }
+                }
+                .labelsHidden()
+                Button { revealed.toggle() } label: {
+                    Image(systemName: revealed ? "eye.slash" : "eye").frame(width: 18)
+                }
+                .buttonStyle(.borderless)
+                .help(revealed ? "Hide password" : "Show password")
+            }
+        }
     }
 }
