@@ -435,8 +435,15 @@ public final class V380Session: CameraSession {
         }
     }
 
+    /// Renames the camera's account, keeping its password (repair tool: an earlier build renamed an account
+    /// from the device ID to "admin"). Call after `authenticateAnywhere()`.
+    public func renameAccount(to newUsername: String) throws {
+        guard !relayIP.isEmpty else { throw SocketError.connectFailed("log in first (no relay)") }
+        try changePasswordViaRelay(to: config.password, renameTo: newUsername)
+    }
+
     /// Command 118 through the cloud relay (V380 Pro: setAccountMessageMRServerEX).
-    private func changePasswordViaRelay(to newPassword: String) throws {
+    private func changePasswordViaRelay(to newPassword: String, renameTo: String? = nil) throws {
         // The username the login worked with first (some cameras take the device ID, not "admin"), then the other.
         var usernames = [loginUsername ?? config.username]
         for u in [config.username, String(config.deviceId)] where !usernames.contains(u) { usernames.append(u) }
@@ -448,7 +455,7 @@ public final class V380Session: CameraSession {
                                                    // Same as the current username: V380 Pro sends the account's
                                                    // name in both fields. Sending "admin" here renamed a camera
                                                    // whose account is its device ID, locking V380 Pro out.
-                                                   username: username, newUsername: username,
+                                                   username: username, newUsername: renameTo ?? username,
                                                    oldPassword: config.password, newPassword: newPassword))
             var reply: [UInt8]
             do {

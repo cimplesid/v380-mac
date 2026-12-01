@@ -62,6 +62,27 @@ if let i = CommandLine.arguments.firstIndex(of: "--v380-pwchange-check"), i + 1 
     exit(0)
 }
 
+// --v380-rename-account @pwfile: repair. Logs in to the V380 found on the LAN as "admin" with the password in the
+// file, renames the account to the device ID (keeping the password), then checks a device-ID login works.
+if let i = CommandLine.arguments.firstIndex(of: "--v380-rename-account"), i + 1 < CommandLine.arguments.count {
+    let pw = password(CommandLine.arguments[i + 1])
+    guard let cam = V380Discovery.find().first, let id = cam.deviceId else { fail("no V380 found on the LAN\n") }
+    let session = V380Session(config: CameraConfig(port: cam.port, deviceId: id, username: "admin", password: pw))
+    session.log = { print($0) }
+    do {
+        try session.authenticateAnywhere()
+        print("[rename] logged in as \(session.loginUsername == "admin" ? "admin" : "device ID")")
+        try session.renameAccount(to: String(id))
+        print("[rename] camera accepted the rename; checking a device-ID login")
+        Thread.sleep(forTimeInterval: 3)
+        let check = V380Session(config: CameraConfig(port: cam.port, deviceId: id, username: String(id), password: pw))
+        check.log = { print("check " + $0) }
+        try check.authenticateAnywhere()
+        print("[rename] OK: logs in with the device ID as username again")
+    } catch { print("[rename] failed: \(error)") }
+    exit(0)
+}
+
 // --discover: list iCSee / XMEye cameras on the local network, then exit.
 if CommandLine.arguments.contains("--discover") {
     let t0 = Date()
