@@ -115,7 +115,12 @@ local network, and with **Remote access** on, from anywhere through the iCSee cl
 
 ### 1. Find the camera's IP address
 
-Do this once, on the same Wi-Fi as the camera:
+Do this once, on the same Wi-Fi as the camera. The easy way: press **Detect** next to the IP
+address field. OpenV380 searches the network (Xiongmai's broadcast search plus a quick scan for
+port 34567) and lists the cameras it finds; click one to fill in its address. Cameras that answer
+the search also give their serial number, which saves a step for remote access.
+
+Otherwise, look it up:
 
 - In the **iCSee app**: open the camera → ⚙︎ settings → network / device info.
 - Or in your **router's** list of connected devices.
@@ -130,7 +135,7 @@ Give the camera a **fixed IP** in your router (a DHCP reservation), so the addre
 |---|---|
 | Camera type | **iCSee / XMEye** |
 | Name | Anything, e.g. "Living room" |
-| IP address | From step 1, e.g. `192.168.1.50` |
+| IP address | From step 1 (or press **Detect**), e.g. `192.168.1.50` |
 | Port | `34567` (leave the default) |
 | Username | Usually `admin` |
 | Device password | The **camera's** password, *not* your iCSee account password. Often empty on a new camera. |
@@ -201,6 +206,7 @@ against a real camera.
 ```sh
 swift build
 U=admin; IP=192.168.1.50
+.build/debug/v380probe --discover                              # find cameras on the network
 .build/debug/v380probe --icsee $IP $U '' 10 live.h264          # live → file ('' = empty password)
 .build/debug/v380probe --icsee $IP $U @~/cam-pass.txt 10 live.h264  # @file: password read from a file
 .build/debug/v380probe --icsee $IP $U '' --list 2026-11-27     # SD-card recordings

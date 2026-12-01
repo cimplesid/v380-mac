@@ -124,6 +124,10 @@ struct CameraForm: View {
     @State private var password: String
     @State private var remote: Bool
     @State private var serial: String
+    /// The address `serial` belongs to (a serial read from, or detected at, another address isn't reused).
+    @State private var serialHost: String
+    @State private var detecting = false
+    @State private var detected: [DiscoveredCamera]?
     /// The camera turned out to have no password: the camera waiting for one to be set before saving.
     @State private var pendingCamera: SavedCamera?
     @State private var testResult: (ok: Bool, message: String)?
@@ -147,6 +151,7 @@ struct CameraForm: View {
         _password = State(initialValue: camera?.config.password ?? "")
         _remote = State(initialValue: camera?.config.remote ?? false)
         _serial = State(initialValue: camera?.config.serial ?? "")
+        _serialHost = State(initialValue: camera?.config.host ?? "")
     }
 
     private var defaultName: String { "Camera \(others.count + 1)" }
@@ -187,7 +192,7 @@ struct CameraForm: View {
             config.port = p
             config.remote = remote
             // A different camera at this address has a different serial; read it again.
-            config.serial = address == camera?.config.host ? serial : ""
+            config.serial = address == serialHost ? serial : ""
         }
         if let duplicate = others.first(where: { $0.config.deviceKey == config.deviceKey }) {
             return .failure(ValidationError("That camera is already added as “\(duplicate.name)”."))
@@ -227,7 +232,17 @@ struct CameraForm: View {
                 if kind == .v380 {
                     TextField("Device ID", text: $deviceId, prompt: Text("From the V380 Pro app"))
                 } else {
-                    TextField("IP address", text: $host, prompt: Text("e.g. 192.168.1.50"))
+                    HStack {
+                        TextField("IP address", text: $host, prompt: Text("e.g. 192.168.1.50"))
+                        if detecting { ProgressView().controlSize(.small) }
+                        Button("Detect") { detect() }
+                            .disabled(detecting)
+                            .help("Find iCSee / XMEye cameras on this network")
+                            .popover(isPresented: Binding(get: { detected != nil }, set: { if !$0 { detected = nil } }),
+                                     arrowEdge: .bottom) {
+                                DetectedList(cameras: detected ?? [], others: others, current: camera) { pick($0) }
+                            }
+                    }
                     TextField("Port", text: $port, prompt: Text(String(CameraConfig.defaultICSeePort)))
                 }
                 TextField("Username", text: $username)
@@ -296,6 +311,23 @@ struct CameraForm: View {
         }
     }
 
+    private func detect() {
+        detecting = true; testResult = nil
+        DispatchQueue.global().async {
+            let found = XMDiscovery.find()
+            Diag.log("settings: detect found \(found.count) camera(s)")
+            DispatchQueue.main.async { detecting = false; detected = found }
+        }
+    }
+
+    private func pick(_ found: DiscoveredCamera) {
+        host = found.host
+        port = String(found.port)
+        if let s = found.serial { serial = s; serialHost = found.host }
+        detected = nil
+        testResult = nil
+    }
+
     private func commit(_ c: SavedCamera) {
         do {
             try onSave(c)
@@ -334,6 +366,7 @@ struct CameraForm: View {
             DispatchQueue.main.async {
                 testing = false
                 serial = camera.config.serial
+                serialHost = camera.config.host
                 if let failure { testResult = (false, failure); return }
                 if noPassword { pendingCamera = camera; return }
                 commit(camera)
@@ -508,5 +541,53 @@ struct SetPasswordSheet: View {
             busy = false
             error = message
         }
+    }
+}
+
+/// Cameras found by Detect, to pick one for the form.
+struct DetectedList: View {
+    let cameras: [DiscoveredCamera]
+    let others: [SavedCamera]
+    let current: SavedCamera?
+    var onPick: (DiscoveredCamera) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if cameras.isEmpty {
+                Text("No iCSee / XMEye cameras found").font(.headline)
+                Text("Make sure this Mac is on the same Wi-Fi as the camera and the camera is powered on. You can still type its IP address.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("Cameras on this network").font(.headline)
+                ForEach(cameras) { camera in
+                    Button { onPick(camera) } label: {
+                        HStack {
+                            Image(systemName: "video.fill").foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(camera.name ?? "iCSee / XMEye camera")
+                                Text(detail(camera)).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.vertical, 2)
+                }
+            }
+        }
+        .padding(14)
+        .frame(width: 320)
+    }
+
+    private func detail(_ c: DiscoveredCamera) -> String {
+        var parts = [c.port == CameraConfig.defaultICSeePort ? c.host : "\(c.host):\(c.port)"]
+        if let added = others.first(where: { $0.config.kind == .icsee && ($0.config.host == c.host || (c.serial != nil && $0.config.serial == c.serial)) }) {
+            parts.append("already added as “\(added.name)”")
+        } else if let current, current.config.host == c.host {
+            parts.append("this camera")
+        }
+        if c.serial != nil { parts.append("serial found") }
+        return parts.joined(separator: " · ")
     }
 }

@@ -9,6 +9,7 @@ import V380
 //   --talk               play a short chime on the camera's speaker instead of recording video
 //   --list YYYY-MM-DD    list SD-card recordings for that day
 //   --play YYYY-MM-DD    play the day's first recording into the output file
+//   --discover           list iCSee / XMEye cameras on the local network
 //   --remote             iCSee: read the serial over the LAN, then connect only through the iCSee cloud
 //   --fallback           iCSee: like --remote, but with an unreachable LAN address so the session falls back itself
 //   --seek N             with --play: start N seconds in (first recording long enough)
@@ -40,6 +41,18 @@ func fail(_ message: String) -> Never {
 let listDay = option("--list"), playDay = option("--play"), light = option("--light"), ptz = option("--ptz")
 let seek = option("--seek").flatMap { UInt32($0) } ?? 0
 let sub = flag("--sd"), talkTest = flag("--talk"), icsee = flag("--icsee"), remote = flag("--remote"), fallback = flag("--fallback")
+
+// --discover: list iCSee / XMEye cameras on the local network, then exit.
+if CommandLine.arguments.contains("--discover") {
+    let t0 = Date()
+    if CommandLine.arguments.contains("-v") { XMDiscovery.log = { print($0) } }
+    let found = XMDiscovery.find()
+    for c in found {
+        print("\(c.host):\(c.port)  \(c.name ?? "-")  serial \(c.serial == nil ? "unknown" : "known")  mac \(c.mac ?? "-")")
+    }
+    print(String(format: "[discover] %d camera(s) in %.1fs", found.count, Date().timeIntervalSince(t0)))
+    exit(0)
+}
 
 /// "@path" reads the password from a file, so it stays off the command line.
 func password(_ arg: String) -> String {
