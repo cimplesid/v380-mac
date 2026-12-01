@@ -22,6 +22,9 @@ struct RecordingsScreen: View {
     @ObservedObject var model: AppModel
     @ObservedObject var playback: PlaybackController
     @State private var zoom: CGFloat = 1
+    /// The video pane's height, resizable with the handle under it (remembered).
+    @AppStorage("recordingsVideoHeight") private var videoHeight: Double = 300
+    @State private var dragStartHeight: Double?
 
     private static let clock: DateFormatter = {
         let f = DateFormatter()
@@ -32,9 +35,12 @@ struct RecordingsScreen: View {
     }()
 
     var body: some View {
+        GeometryReader { geo in
         VStack(spacing: 0) {
             CameraChips(model: model)
             video
+                .frame(height: clampedHeight(in: geo.size.height))
+            resizeHandle(maxHeight: maxVideoHeight(in: geo.size.height))
             transport
             DayNavigator(playback: playback)
                 .padding(.horizontal, 8).padding(.top, 6)
@@ -42,6 +48,7 @@ struct RecordingsScreen: View {
                 .frame(height: 34)
                 .padding(.horizontal, 12).padding(.vertical, 6)
             SegmentList(playback: playback)
+        }
         }
         .background(Color.black)
         .preferredColorScheme(.dark)
@@ -54,8 +61,8 @@ struct RecordingsScreen: View {
     private var video: some View {
         ZStack {
             Color.black
+            // Fills the pane; the picture keeps its own aspect ratio (tall dual-lens frames use the height).
             VideoSurface(renderer: playback.renderer, onZoom: { zoom = $0 })
-                .aspectRatio(16 / 9, contentMode: .fit)
             switch playback.state {
             case .loading(let message):
                 VStack(spacing: 8) { ProgressView().tint(.white); Text(message).font(.callout) }.foregroundStyle(.white)
@@ -83,7 +90,33 @@ struct RecordingsScreen: View {
                 .padding(8)
             }
         }
-        .frame(maxHeight: 320)
+    }
+
+    private func maxVideoHeight(in total: CGFloat) -> CGFloat { max(200, total - 230) }
+
+    private func clampedHeight(in total: CGFloat) -> CGFloat {
+        min(max(CGFloat(videoHeight), 160), maxVideoHeight(in: total))
+    }
+
+    /// Drag to resize the video; double-tap to switch between compact and tall.
+    private func resizeHandle(maxHeight: CGFloat) -> some View {
+        Capsule().fill(Color.white.opacity(0.45)).frame(width: 44, height: 5)
+            .frame(maxWidth: .infinity).frame(height: 18)
+            .background(Color(white: 0.08))
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 2)
+                .onChanged { g in
+                    let start = dragStartHeight ?? min(videoHeight, Double(maxHeight))
+                    dragStartHeight = start
+                    videoHeight = min(max(start + g.translation.height, 160), Double(maxHeight))
+                }
+                .onEnded { _ in dragStartHeight = nil })
+            .onTapGesture(count: 2) {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    videoHeight = videoHeight < Double(maxHeight) - 40 ? Double(maxHeight) : 300
+                }
+            }
+            .accessibilityLabel("Resize video")
     }
 
     private var transport: some View {
