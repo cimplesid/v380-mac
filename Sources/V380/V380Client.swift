@@ -165,6 +165,8 @@ public final class V380Session: CameraSession {
 
     /// The V380 cloud relay this session streams through (set by `connect()`).
     public private(set) var relayIP = ""
+    /// The username the last successful login used (the saved one, or the device ID for some cameras).
+    public private(set) var loginUsername: String?
 
     /// Hostname the relay uses to route to this specific device.
     var cloudHostname: String { "\(config.deviceId).nvdvr.net" }
@@ -346,6 +348,7 @@ public final class V380Session: CameraSession {
             mediaKey.putU64(0x6181_2346_2c14_795c, at: 4)
             mediaKey.putU32(0x8280_0df0, at: 12)
         }
+        loginUsername = username
         log("[auth] ok \(name) deviceVersion=\(deviceVersion) deviceType=\(resp[21]) camType=\(resp[22])")
     }
 
@@ -371,16 +374,88 @@ public final class V380Session: CameraSession {
             throw V380Error.badResponse("the new password must be 1–\(Self.maxPasswordLength) characters")
         }
         guard !relayIP.isEmpty else { throw SocketError.connectFailed("log in first (no relay)") }
-        // V380 Pro sends its own username first; the login that works for some cameras uses the device ID.
-        var usernames = [config.username]
-        if !usernames.contains(String(config.deviceId)) { usernames.append(String(config.deviceId)) }
+        // V380 Pro's order: the relay request (118); when that gets no reply, the session request (318, proven
+        // by the login ticket) to the relay address and then to the camera on the LAN.
+        do {
+            try changePasswordViaRelay(to: newPassword)
+            return
+        } catch SocketError.timeout {
+            log("[password] no reply to 118; trying 318 with the login ticket")
+        }
+        var targets = [relayIP]
+        if let lan = V380Discovery.find(seconds: 2).first(where: { $0.deviceId == config.deviceId })?.host { targets.append(lan) }
+        var lastError: Error = SocketError.timeout
+        for (n, host) in targets.enumerated() {
+            do {
+                try changePasswordWithTicket(to: newPassword, host: host)
+                return
+            } catch let e as V380Error {
+                throw e // the camera answered: a real refusal
+            } catch {
+                log("[password] 318 via \(n == 0 ? "relay" : "LAN") failed: \(error)")
+                lastError = error
+            }
+        }
+        throw lastError
+    }
+
+    /// Command 318 (V380 Pro: setAccountMessageServerEX): no old password; the login ticket proves the session.
+    /// 256 bytes: 0 cmd 318 · 4 device ID · 8 = 1 · 9 ticket · 13 new username · 45 salt · 61 new-password
+    /// ciphertext. Reply: 418, then 1001 = done.
+    private func changePasswordWithTicket(to newPassword: String, host: String) throws {
+        let staticKey = Array("macrovideo+*#!^@".utf8)
+        let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789".utf8)
+        let salt = (0..<16).map { _ in alphabet.randomElement()! }
+        let sealed = aesECBEncryptPKCS7(aesECBEncryptPKCS7(Array(Self.devicePassword(newPassword).utf8), key: staticKey), key: salt)
+        var p = [UInt8](repeating: 0, count: 256)
+        p.putU32(318, at: 0)
+        p.putU32(config.deviceId, at: 4)
+        p[8] = 1
+        p.putU32(ticket, at: 9)
+        p.putASCII(config.username, at: 13, max: 32) // keep the account's username
+        p.replaceSubrange(45..<61, with: salt)
+        p.replaceSubrange(61..<(61 + min(sealed.count, 256 - 61)), with: sealed.prefix(256 - 61))
+        let s = try TCPSocket(host: host, port: config.port, timeout: 5)
+        defer { s.close() }
+        try s.write(p)
+        var reply = try s.readSome(max: 256, timeout: 8)
+        while reply.count < 12, (try? s.waitReadable(1)) == true { reply += try s.readSome(max: 256 - reply.count, timeout: 1) }
+        guard reply.count >= 12, reply.u32(0) == 418 else {
+            throw SocketError.io("unexpected 318 reply \(Array(reply.prefix(8)).hex)")
+        }
+        let value = reply.u32(4), detail = reply.u32(8)
+        log("[password] 318 reply \(value)/\(detail)")
+        guard value == 1001 else {
+            switch detail {
+            case 1011: throw V380Error.wrongUsername
+            case 1012: throw V380Error.wrongPassword
+            case 1013: throw V380Error.badResponse("the camera says this login may not change the password")
+            default: throw V380Error.badResponse("camera refused the new password (\(value)/\(detail))")
+            }
+        }
+    }
+
+    /// Command 118 through the cloud relay (V380 Pro: setAccountMessageMRServerEX).
+    private func changePasswordViaRelay(to newPassword: String) throws {
+        // The username the login worked with first (some cameras take the device ID, not "admin"), then the other.
+        var usernames = [loginUsername ?? config.username]
+        for u in [config.username, String(config.deviceId)] where !usernames.contains(u) { usernames.append(u) }
         var lastError: Error = V380Error.badResponse("no reply")
         for username in usernames {
             let s = try TCPSocket(host: relayIP, port: config.port, timeout: 5)
             defer { s.close() }
             try s.write(Self.passwordChangeRequest(deviceId: config.deviceId, host: cloudHostname, port: UInt32(config.port),
-                                                   username: username, oldPassword: config.password, newPassword: newPassword))
-            var reply = try s.readSome(max: 412, timeout: 10)
+                                                   username: username, newUsername: config.username,
+                                                   oldPassword: config.password, newPassword: newPassword))
+            var reply: [UInt8]
+            do {
+                reply = try s.readSome(max: 412, timeout: 6)
+            } catch SocketError.timeout {
+                // Seen when the camera doesn't know the username: it stays silent. Try the next one.
+                log("[password] no reply for username \(username == String(config.deviceId) ? "device ID" : "as saved")")
+                lastError = SocketError.timeout
+                continue
+            }
             while reply.count < 12, (try? s.waitReadable(1)) == true { reply += try s.readSome(max: 412 - reply.count, timeout: 1) }
             guard reply.count >= 12, reply.u32(0) == 218 else {
                 throw V380Error.badResponse("password change reply \(Array(reply.prefix(8)).hex)")
@@ -398,7 +473,7 @@ public final class V380Session: CameraSession {
         throw lastError
     }
 
-    static func passwordChangeRequest(deviceId: UInt32, host: String, port: UInt32, username: String,
+    static func passwordChangeRequest(deviceId: UInt32, host: String, port: UInt32, username: String, newUsername: String,
                                       oldPassword: String, newPassword: String) -> [UInt8] {
         let staticKey = Array("macrovideo+*#!^@".utf8)
         let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789".utf8)
@@ -415,7 +490,7 @@ public final class V380Session: CameraSession {
         p.replaceSubrange(98..<114, with: salt)
         p.replaceSubrange(114..<126, with: old.prefix(12))
         p.putU32(0, at: 126) // user ID: V380 Pro always sends 0
-        p.putASCII(username, at: 130, max: 32) // keep the username
+        p.putASCII(newUsername, at: 130, max: 32) // the account's username, unchanged
         p.replaceSubrange(162..<194, with: new.prefix(32))
         p.putU32(deviceId, at: 194)
         let rest = Array(old.dropFirst(12).prefix(256 - 198))
