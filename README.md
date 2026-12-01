@@ -35,13 +35,17 @@ directly on your local network, or from anywhere through the iCSee cloud. See [i
 | From anywhere (cloud) | ✅ V380 cloud | ✅ iCSee cloud ⁴ |
 | LOCAL / REMOTE badge | ✅ (always remote) | ✅ |
 | Detect Cameras on Wi-Fi | ✅ | ✅ |
-| Set a password on a passwordless camera | — | ✅ |
+| Set a password on a passwordless camera | ⚠️ unconfirmed ⁵ | ✅ |
+| Change the camera password | ✅ | — |
 
 ¹ Some V380 cameras encrypt their SD stream with a key OpenV380 doesn't know; those switch to HD automatically.
 ² V380 live audio is encrypted with an uncracked key on the tested model.
 ³ V380 cameras are always reached through V380's cloud relay, so an internet connection is needed even at home.
 ⁴ Needs a camera password (the iCSee cloud refuses cameras without one) and the camera's serial number,
 read automatically on Save. Remote video uses the SD stream.
+⁵ Built from V380 Pro's own code (it adds cameras found on Wi-Fi as `admin` with an empty password), but
+not yet tested on a V380 camera that has no password. Leave the password empty and Save: if the camera
+accepts that, OpenV380 offers to set one. A camera that isn't on Wi-Fi yet still needs V380 Pro to set up.
 
 ## Features
 

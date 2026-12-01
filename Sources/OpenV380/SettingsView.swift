@@ -171,7 +171,7 @@ struct CameraForm: View {
             guard let id = UInt32(digits) else {
                 return .failure(ValidationError("That Device ID is too long (\(digits.count) digits). Please double-check it in V380 Pro."))
             }
-            guard !password.isEmpty else { return .failure("Enter the device password.") }
+            // Empty is allowed: a camera that never had a password is checked on Save (see prepareV380).
             config.deviceId = id
             config.host = ""
             config.port = 8800
@@ -308,13 +308,15 @@ struct CameraForm: View {
                              changeMode: true, maxLength: V380Session.maxPasswordLength)
         }
         .sheet(item: $pendingCamera) { camera in
-            SetPasswordSheet(required: camera.config.remote,
+            SetPasswordSheet(required: camera.config.kind == .icsee && camera.config.remote,
                              setPassword: { new, done in setPassword(new, on: camera, done: done) },
                              skip: { pendingCamera = nil; commit(camera) },
                              cancel: {
                                  pendingCamera = nil
                                  testResult = (false, "Remote access needs a camera password. Turn it off to save without one.")
-                             })
+                             },
+                             v380: camera.config.kind == .v380,
+                             maxLength: camera.config.kind == .v380 ? V380Session.maxPasswordLength : nil)
         }
         .confirmationDialog("Remove “\(camera?.name ?? "")”?", isPresented: $confirmRemove) {
             Button("Remove", role: .destructive) { onRemove?() }
@@ -330,7 +332,9 @@ struct CameraForm: View {
             Diag.log("settings: validation failed: \(e.message)")
             testResult = (false, e.message)
         case .success(let c):
-            if c.config.kind == .icsee { prepareICSee(c) } else { commit(c) }
+            if c.config.kind == .icsee { prepareICSee(c) }
+            else if c.config.password.isEmpty { prepareV380(c) }
+            else { commit(c) }
         }
     }
 
@@ -477,12 +481,62 @@ struct CameraForm: View {
         }
     }
 
+    /// V380 with an empty password field (UNCONFIRMED path): V380 Pro adds cameras found on the LAN as "admin"
+    /// with an empty password, so a camera that never had one should accept that login. If it does, offer to set
+    /// a password; if it refuses, the camera has one and the user must enter it.
+    private func prepareV380(_ c: SavedCamera) {
+        testing = true; testResult = nil
+        DispatchQueue.global().async {
+            var failure: String?
+            let session = V380Session(config: c.config)
+            session.log = { Diag.log("v380 empty-password check \($0)") }
+            do {
+                try session.authenticateAnywhere()
+            } catch let e as V380Error where e.isCredentialError {
+                failure = "This camera has a password. Enter it above."
+            } catch {
+                failure = "Couldn't reach the camera to check it: \("\(error)".capitalizedFirst)"
+            }
+            Diag.log("settings: V380 empty-password login \(failure == nil ? "accepted" : "refused")")
+            DispatchQueue.main.async {
+                testing = false
+                if let failure { testResult = (false, failure); return }
+                pendingCamera = c
+            }
+        }
+    }
+
+    /// V380 (UNCONFIRMED for cameras without a password): log in with the current (empty) password, change it,
+    /// and check a login with the new one. Returns an error message, or nil when it's set.
+    private static func setV380Password(_ new: String, on config: CameraConfig) -> String? {
+        do {
+            let session = V380Session(config: config)
+            session.log = { Diag.log("password \($0)") }
+            try session.authenticateAnywhere()
+            try session.changePassword(to: new)
+            var check = config
+            check.password = new
+            let verify = V380Session(config: check)
+            verify.log = { Diag.log("password check \($0)") }
+            do { try verify.authenticateAnywhere() } catch {
+                return "The camera accepted the change, but logging in with the new password failed (\(error)). Nothing was saved."
+            }
+            return nil
+        } catch {
+            return "The camera didn't accept the new password: \("\(error)".capitalizedFirst)"
+        }
+    }
+
     /// Sets the new password on the camera (over the LAN), then saves the camera with it.
     private func setPassword(_ new: String, on camera: SavedCamera, done: @escaping (String?) -> Void) {
         DispatchQueue.global().async {
             var message: String?
-            do { try XMSession.changePassword(camera.config, to: new) }
-            catch { message = "The camera didn't accept the new password: \("\(error)".capitalizedFirst)" }
+            if camera.config.kind == .v380 {
+                message = Self.setV380Password(new, on: camera.config)
+            } else {
+                do { try XMSession.changePassword(camera.config, to: new) }
+                catch { message = "The camera didn't accept the new password: \("\(error)".capitalizedFirst)" }
+            }
             Diag.log("settings: set camera password \(message == nil ? "ok" : "failed")")
             DispatchQueue.main.async {
                 done(message)
@@ -571,6 +625,8 @@ struct SetPasswordSheet: View {
     var setPassword: (String, @escaping (String?) -> Void) -> Void
     var skip: () -> Void
     var cancel: () -> Void
+    /// A V380 camera without a password (wording; the flow is unconfirmed on real hardware).
+    var v380 = false
     /// V380 "Change Password": its own wording, no skipping, and the camera's length limit.
     var changeMode = false
     var maxLength: Int? = nil
@@ -590,6 +646,14 @@ struct SetPasswordSheet: View {
                 Text("Sets a new password on the camera through V380's cloud. OpenV380 logs in with the new password to check it before saving it. V380 Pro on your phone will need the new password too.")
                     .fixedSize(horizontal: false, vertical: true)
                 Text("Up to \(maxLength ?? 15) characters. Tip: to check that this works with your camera without changing anything, enter the current password as the new one first.")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if v380 {
+                Label("This camera has no password", systemImage: "lock.open.fill")
+                    .font(.headline).foregroundStyle(.orange)
+                Text("Anyone who knows its Device ID can log in to it through V380's cloud. Set a password to protect it. OpenV380 sets it through V380's cloud and checks it by logging in. V380 Pro on your phone will need the new password too.")
+                    .fixedSize(horizontal: false, vertical: true)
+                Label("Unconfirmed: built from V380 Pro's own code, but not yet tested on a V380 camera that has no password.", systemImage: "exclamationmark.triangle")
                     .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
