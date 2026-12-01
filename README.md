@@ -17,11 +17,38 @@ directly on your local network, or from anywhere through the iCSee cloud. See [i
 > Not affiliated with, endorsed by, or connected to V380, Macrovideo, iCSee, Xiongmai, or any camera
 > manufacturer. These names are used only to describe the cameras this app interoperates with.
 
+## Camera support
+
+| Feature | V380 / V380 Pro | iCSee / XMEye |
+|---|:---:|:---:|
+| Live view | ✅ | ✅ |
+| HD / SD stream | ✅ ¹ | ✅ |
+| Live audio (listen) | ⬜ ² | ✅ |
+| Talk (Mac mic → camera speaker) | ✅ | ✅ |
+| PTZ (pan / tilt) | ✅ | ✅ |
+| Camera light | ✅ | ✅ |
+| SD-card recordings timeline | ✅ | ✅ |
+| Playback with seek, 1×–32× | ✅ | ✅ |
+| Clip & bulk `.mp4` download | ✅ | ✅ |
+| Digital zoom & pan | ✅ | ✅ |
+| On the local network | — ³ | ✅ |
+| From anywhere (cloud) | ✅ V380 cloud | ✅ iCSee cloud ⁴ |
+| LOCAL / REMOTE badge | ✅ (always remote) | ✅ |
+| Detect Cameras on Wi-Fi | ✅ | ✅ |
+| Set a password on a passwordless camera | — | ✅ |
+
+¹ Some V380 cameras encrypt their SD stream with a key OpenV380 doesn't know; those switch to HD automatically.
+² V380 live audio is encrypted with an uncracked key on the tested model.
+³ V380 cameras are always reached through V380's cloud relay, so an internet connection is needed even at home.
+⁴ Needs a camera password (the iCSee cloud refuses cameras without one) and the camera's serial number,
+read automatically on Save. Remote video uses the SD stream.
+
 ## Features
 
 - ✅ **Live view** in a floating, always-on-top window — one click on the menu-bar icon, or the global shortcut **⌃⌥V**
-- ✅ **Multiple cameras** — add as many as you like in Settings, switch between them with tabs (or keys **1–9**), and watch them all at once in the **All** grid (key **0**); double-click a tile to open that camera; **drag a tile onto another to reorder** (or drag cameras in Settings' list). The order is saved and used for the tabs and keys; **hide a camera from the grid** (the eye button on its tile, or *Show in the All view* in Settings), e.g. while it's unplugged; bring it back with the eye menu in the grid's corner
-- ✅ **Detect Cameras**: finds V380 and iCSee / XMEye cameras on your Wi-Fi and fills in their details (V380: the SDK's `NVDEVSEARCH` broadcast; iCSee: Xiongmai's IP search plus a port scan)
+- ✅ **Multiple cameras**: add as many as you like, switch with tabs (or keys **1–9**), and watch them all in the **All** grid (key **0**). Double-click a tile to open that camera (no reconnect: the stream keeps running)
+- ✅ **Arrange the grid**: **drag a tile onto another to reorder** (or drag cameras in Settings' list); **hide a camera** with the eye button on its tile (e.g. while it's unplugged) and bring it back from the eye menu in the grid's corner
+- ✅ **Detect Cameras**: finds V380 and iCSee / XMEye cameras on your Wi-Fi and fills in their details
 - ✅ **SD-card recordings** — a 24-hour timeline (motion / alarm / normal, colour-coded), clip list, and seek
 - ✅ **Fast playback** — **1×–32×** (16×/32× scan by keyframes)
 - ✅ **Download a clip** as a standard **.mp4** — 15s / 30s / 1m / 5m, a **custom length** (decimals like 2.5 min), or to the end. No re-encoding, so it's fast and lossless
@@ -30,18 +57,16 @@ directly on your local network, or from anywhere through the iCSee cloud. See [i
 - ✅ **Windows remember their place**: the live view, camera grid, recordings and Settings each reopen where you left them
 - ✅ **PTZ** (pan/tilt) via a press-and-hold d-pad, for cameras with motors
 - ✅ **Camera light** (white LED / floodlight) toggle
-- ✅ **Mute / unmute** live audio (off by default)
+- ✅ **Live audio** with mute / unmute (off by default; iCSee, see the table)
 - ✅ **Talk through the camera** — two-way audio like V380 Pro's talk button: click the mic (or press **T**) and your Mac's microphone plays on the camera's speaker
-- ✅ **Works from anywhere** — connects through V380's cloud with just your Device ID + password, no LAN requirement, no RTSP/ONVIF setup, no account
-- ✅ **Private by design** — credentials stay in the macOS Keychain; video streams to memory and is never written to disk (except clips you explicitly export)
-
-- ✅ **iCSee / XMEye cameras** (Xiongmai): live, recordings, playback, downloads, PTZ, light, audio and talk
-- ✅ **iCSee from anywhere**: connects through the iCSee cloud by serial number (P2P or relay), with a **LOCAL** (red) / **REMOTE** (green) badge
+- ✅ **Works from anywhere**: V380 through V380's cloud with just your Device ID + password; iCSee through the iCSee cloud by serial number (P2P or relay). No RTSP/ONVIF setup, no port forwarding, no account
 - ✅ **Password setup for iCSee**: cameras that ship without a password get a popup to set one (needed for remote access)
+- ✅ **Private by design** — credentials stay in the macOS Keychain; video streams to memory and is never written to disk (except clips you explicitly export)
 
 Roadmap:
 
 - ⬜ V380 live audio (encrypted with an uncracked key on the tested model)
+- ⬜ V380 SD stream on cameras that encrypt it with an unknown key (they use HD for now)
 
 ## Download
 
