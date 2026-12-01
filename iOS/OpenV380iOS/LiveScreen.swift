@@ -25,6 +25,15 @@ struct LiveScreen: View {
         .navigationTitle(model.selectedCamera?.name ?? "All Cameras")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.visible, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                NavigationLink {
+                    RecordingsScreen(model: model, playback: model.playback)
+                } label: {
+                    Label("Recordings", systemImage: "film.stack")
+                }
+            }
+        }
     }
 }
 
@@ -34,7 +43,7 @@ struct CameraChips: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                if model.cameras.count > 1 {
+                if model.cameras.count > 1 && model.mode == .live {
                     chip("All", selected: model.selection == .grid) { model.select(.grid) }
                 }
                 ForEach(model.cameras) { camera in

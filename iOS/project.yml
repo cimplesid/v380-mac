@@ -27,6 +27,7 @@ targets:
       - path: ../Sources/OpenV380/VideoRenderer.swift
       - path: ../Sources/OpenV380/Settings.swift
       - path: ../Sources/OpenV380/SettingsView.swift
+      - path: ../Sources/OpenV380/RecordingsComponents.swift
       - path: ../Sources/OpenV380/Diagnostics.swift
       - path: ../Sources/OpenV380/AppVersion.swift
     info:
