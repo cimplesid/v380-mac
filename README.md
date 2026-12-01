@@ -1,8 +1,9 @@
-# OpenV380 — V380 Pro & iCSee / XMEye camera app for Mac
+# OpenV380 — V380 Pro & iCSee / XMEye camera app for Mac and iPhone
 
-**Watch your V380, V380 Pro, iCSee and XMEye security cameras on a Mac.** OpenV380 is a free,
-open-source, native macOS menu-bar app: live view, SD-card recordings, playback, clip download,
-PTZ, the camera light and two-way talk, with no phone needed and no ads.
+**Watch your V380, V380 Pro, iCSee and XMEye security cameras on a Mac or an iPhone.** OpenV380 is
+a free, open-source, native macOS menu-bar app, with a companion
+[iPhone & iPad app](#iphone--ipad-app) built from the same code: live view, SD-card recordings,
+playback, clip download, PTZ, the camera light and two-way talk, with no ads.
 
 It covers **V380** and **V380 Pro** IP cameras (Macrovideo / `*.nvdvr.net` devices). One click
 gives you the **live feed**; another gives you the **SD-card recordings**, with a real timeline,
@@ -66,11 +67,51 @@ accepts that, OpenV380 offers to set one. A camera that isn't on Wi-Fi yet still
 - ✅ **Talk through the camera** — two-way audio like V380 Pro's talk button: click the mic (or press **T**) and your Mac's microphone plays on the camera's speaker
 - ✅ **Works from anywhere**: V380 through V380's cloud with just your Device ID + password; iCSee through the iCSee cloud by serial number (P2P or relay). No RTSP/ONVIF setup, no port forwarding, no account
 - ✅ **Password setup for iCSee**: cameras that ship without a password get a popup to set one (needed for remote access)
+- ✅ **iPhone & iPad app** from the same code, for personal installs: live, grid, recordings and settings, plus an Android-style **pattern lock** (see [iPhone & iPad app](#iphone--ipad-app))
 - ✅ **Private by design** — credentials stay in the macOS Keychain; video streams to memory and is never written to disk (except clips you explicitly export)
 
 Roadmap:
 
 - ⬜ V380 SD stream on cameras that encrypt it with an unknown key (they use HD for now)
+
+## iPhone & iPad app
+
+A native iOS app (iOS 17+) in [`iOS/`](iOS), sharing the camera code and most of the app logic
+with the Mac app. It's meant for **personal installs from Xcode** (no App Store).
+
+- **Live view:** camera chips (All plus each camera), pinch to zoom toward your fingers, drag to pan
+  while zoomed, double-tap for 2×, the LOCAL / REMOTE badge, mute, light, a hold-to-move PTZ pad,
+  hold to talk, and HD / SD.
+- **All grid:** every camera at once (two columns in landscape); tap a tile to open it.
+- **Recordings:** day navigation, the 24-hour timeline, the recording list, playback with ±10 s and
+  1×–32× speed, and a video pane you can drag taller.
+- **Settings:** the same camera form as the Mac (Detect Cameras, iCSee remote access and password
+  setup, V380 password change), reordering, and a **Connection Log** to see why a camera won't
+  connect.
+- **App Lock:** an Android-style **4×4 unlock pattern** at launch and when you come back to the app
+  (immediately, or after 1 or 5 minutes). Face ID or your passcode is the fallback if you forget it.
+  The pattern is stored only as a salted hash in the iPhone's Keychain.
+
+The phone has its own Keychain, so add your cameras again on it (**Detect Cameras** helps). V380
+cameras might not show up in Detect on iPhone (iOS limits broadcast searches); type the Device ID
+instead.
+
+### Install on your own iPhone
+
+You need Xcode and an Apple ID. A paid developer account makes installs last a year (free accounts
+need a re-install every 7 days).
+
+```sh
+brew install xcodegen
+cd iOS
+cp Signing.xcconfig.example Signing.xcconfig   # put your team ID in it (kept out of git)
+xcodegen                                       # generates OpenV380iOS.xcodeproj
+open OpenV380iOS.xcodeproj                     # pick your iPhone, then Run
+```
+
+Turn on **Developer Mode** on the iPhone (Settings → Privacy & Security) the first time. Builds
+installed this way don't expire after 90 days like TestFlight builds; they last as long as your
+development certificate and provisioning profile (up to a year), and a re-install renews them.
 
 ## Download
 
