@@ -20,6 +20,10 @@ final class AppModel: ObservableObject {
 
     let playback = PlaybackController()
     private var liveControllers: [UUID: LiveController] = [:]
+    /// Streams left running briefly after their camera goes out of view, so flipping between the grid and a
+    /// camera doesn't reconnect.
+    private var lingering: [UUID: DispatchWorkItem] = [:]
+    private static let lingerSeconds: TimeInterval = 20
     private var windowOpen = false
 
     private static let selectionKey = "selectedCamera"
@@ -125,6 +129,8 @@ final class AppModel: ObservableObject {
     /// Closing the window drops every connection and returns to muted.
     func windowClosed() {
         windowOpen = false
+        lingering.values.forEach { $0.cancel() }
+        lingering.removeAll()
         liveControllers.values.forEach { $0.stop() }
         playback.stop()
         setMuted(true)
@@ -237,18 +243,35 @@ final class AppModel: ObservableObject {
     /// Grid tiles are small, so they use the lighter SD stream.
     private func streamConfig(for camera: SavedCamera) -> CameraConfig {
         var config = camera.config
-        if selection == .grid { config.hd = false }
+        // A big grid uses SD to spare bandwidth. Up to 4 cameras use the same stream as the single view, so
+        // opening a camera from the grid (or going back) reuses the running connection instead of reconnecting.
+        if selection == .grid && gridCameras.count > 4 { config.hd = false }
         return config
     }
 
     /// Starts the streams on screen and stops the rest.
     private func refreshStreams() {
         let visible = visibleLiveCameras
+        // Linger only while the live view stays open; a closed window or recordings mode stops streams at once
+        // (the cameras' Wi-Fi isn't kept busy, and live and playback don't run together).
+        let linger = windowOpen && mode == .live
         for (id, controller) in liveControllers
         where controller.activeConfig != nil && !visible.contains(where: { $0.id == id }) {
-            controller.stop()
+            if !linger {
+                lingering.removeValue(forKey: id)?.cancel()
+                controller.stop()
+            } else if lingering[id] == nil {
+                let stop = DispatchWorkItem { [weak self, weak controller] in
+                    guard let self else { return }
+                    self.lingering[id] = nil
+                    if !self.visibleLiveCameras.contains(where: { $0.id == id }) { controller?.stop() }
+                }
+                lingering[id] = stop
+                DispatchQueue.main.asyncAfter(deadline: .now() + Self.lingerSeconds, execute: stop)
+            }
         }
         for camera in visible {
+            lingering.removeValue(forKey: camera.id)?.cancel()
             let controller = liveController(for: camera.id)
             let wanted = streamConfig(for: camera)
             if controller.activeConfig != wanted { controller.start(wanted) }
