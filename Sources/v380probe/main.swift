@@ -9,6 +9,7 @@ import V380
 //   --talk               play a short chime on the camera's speaker instead of recording video
 //   --list YYYY-MM-DD    list SD-card recordings for that day
 //   --play YYYY-MM-DD    play the day's first recording into the output file
+//   --serial @file       iCSee: expected serial number (a different camera at the IP is refused)
 //   --discover           list iCSee / XMEye cameras on the local network
 //   --remote             iCSee: read the serial over the LAN, then connect only through the iCSee cloud
 //   --fallback           iCSee: like --remote, but with an unreachable LAN address so the session falls back itself
@@ -69,6 +70,8 @@ if icsee {
     config = CameraConfig(icseeHost: String(parts[0]), port: parts.count > 1 ? UInt16(parts[1]) ?? 34567 : 34567,
                           username: args[1], password: password(args[2]), hd: !sub)
     args.removeFirst(3)
+    // --serial @file: the camera's expected serial (the LAN connection then checks it matches).
+    if let serialArg = option("--serial") { config.serial = password(serialArg) }
     if remote || fallback {
         // Read the serial over the LAN, then go through the iCSee cloud only.
         do { config.serial = try XMSession.fetchSerial(config); config.remote = true }

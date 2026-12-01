@@ -341,6 +341,14 @@ public final class XMSession: CameraSession {
                 c.log = log
                 do {
                     try c.login(username: config.username, password: config.password)
+                    // An IP address can pass to another camera (DHCP, a swapped camera): don't show that one.
+                    if route == .local && !config.serial.isEmpty {
+                        let info = try c.requestCommand(XMMessage.systemInfo, "SystemInfo")["SystemInfo"] as? [String: Any]
+                        if let found = info?["SerialNo"] as? String, !found.isEmpty,
+                           found.caseInsensitiveCompare(config.serial) != .orderedSame {
+                            throw V380Error.badResponse("a different camera is at \(host) now (its serial doesn't match)")
+                        }
+                    }
                 } catch {
                     c.close()
                     throw error

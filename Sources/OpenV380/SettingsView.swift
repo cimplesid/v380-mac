@@ -124,8 +124,6 @@ struct CameraForm: View {
     @State private var password: String
     @State private var remote: Bool
     @State private var serial: String
-    /// The address `serial` belongs to (a serial read from, or detected at, another address isn't reused).
-    @State private var serialHost: String
     @State private var detecting = false
     @State private var detected: [DiscoveredCamera]?
     /// The camera turned out to have no password: the camera waiting for one to be set before saving.
@@ -151,7 +149,6 @@ struct CameraForm: View {
         _password = State(initialValue: camera?.config.password ?? "")
         _remote = State(initialValue: camera?.config.remote ?? false)
         _serial = State(initialValue: camera?.config.serial ?? "")
-        _serialHost = State(initialValue: camera?.config.host ?? "")
     }
 
     private var defaultName: String { "Camera \(others.count + 1)" }
@@ -183,7 +180,10 @@ struct CameraForm: View {
                 portText = String(address[address.index(after: colon)...])
                 address = String(address[..<colon])
             }
-            guard !address.isEmpty else { return .failure("Enter the camera's IP address (iCSee app → camera settings → network).") }
+            let typedSerial = serial.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !address.isEmpty || (remote && !typedSerial.isEmpty) else {
+                return .failure(remote ? "Enter the camera's IP address or its serial number." : "Enter the camera's IP address (or press Detect), or turn on Remote access to add it by serial number.")
+            }
             guard let p = UInt16(portText.isEmpty ? String(CameraConfig.defaultICSeePort) : portText), p > 0 else {
                 return .failure("The port must be a number (usually 34567).")
             }
@@ -191,10 +191,11 @@ struct CameraForm: View {
             config.host = address
             config.port = p
             config.remote = remote
-            // A different camera at this address has a different serial; read it again.
-            config.serial = address == serialHost ? serial : ""
+            // Replaced by the camera's own answer on Save whenever it can be reached on this network.
+            config.serial = typedSerial
         }
-        if let duplicate = others.first(where: { $0.config.deviceKey == config.deviceKey }) {
+        // iCSee duplicates are checked after Save reads the serial (see `duplicate(of:)`).
+        if kind == .v380, let duplicate = others.first(where: { $0.config.deviceKey == config.deviceKey }) {
             return .failure(ValidationError("That camera is already added as “\(duplicate.name)”."))
         }
         let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -248,6 +249,9 @@ struct CameraForm: View {
                 TextField("Username", text: $username)
                 SecureField("Device password", text: $password, prompt: kind == .icsee ? Text("Often empty") : nil)
                 if kind == .icsee {
+                    TextField("Serial number", text: $serial,
+                              prompt: Text(remote ? "Read from the camera on Save, or type it" : "Optional"))
+                        .help("The camera's cloud serial number (iCSee app → device info). Identifies the camera; needed for remote access.")
                     Toggle("Remote access (away from home)", isOn: $remote)
                         .onChange(of: remote) { _ in testResult = nil }
                 }
@@ -302,12 +306,7 @@ struct CameraForm: View {
             Diag.log("settings: validation failed: \(e.message)")
             testResult = (false, e.message)
         case .success(let c):
-            let icsee = c.config.kind == .icsee
-            if icsee && (c.config.password.isEmpty || (c.config.remote && c.config.serial.isEmpty)) {
-                prepareICSee(c)
-            } else {
-                commit(c)
-            }
+            if c.config.kind == .icsee { prepareICSee(c) } else { commit(c) }
         }
     }
 
@@ -323,7 +322,7 @@ struct CameraForm: View {
     private func pick(_ found: DiscoveredCamera) {
         host = found.host
         port = String(found.port)
-        if let s = found.serial { serial = s; serialHost = found.host }
+        if let s = found.serial { serial = s }
         detected = nil
         testResult = nil
     }
@@ -341,36 +340,59 @@ struct CameraForm: View {
     /// iCSee checks over the LAN before saving. An empty password field means either the camera really has
     /// none (offer to set one; required for remote access, the iCSee cloud refuses such cameras) or the
     /// password wasn't entered. Remote access also needs the camera's serial number.
+    /// iCSee checks before saving. On this network the camera's own serial number is read (it identifies the
+    /// camera; an IP address can pass to another one), the login is checked, and a camera with no password
+    /// gets the set-a-password popup (required for remote access: the iCSee cloud refuses such cameras).
+    /// Away from it, a remote camera is saved with the serial typed in.
     private func prepareICSee(_ c: SavedCamera) {
         testing = true; testResult = nil
         DispatchQueue.global().async {
             var camera = c
             var failure: String?
             var noPassword = false
-            do {
-                if camera.config.remote && camera.config.serial.isEmpty {
+            if !camera.config.host.isEmpty {
+                do {
                     camera.config.serial = try XMSession.fetchSerial(camera.config) // logs in too
-                } else {
-                    try XMSession.verifyLogin(camera.config)
+                    noPassword = camera.config.password.isEmpty
+                } catch V380Error.wrongPassword {
+                    failure = camera.config.password.isEmpty ? "This camera has a password. Enter it above." : "Wrong password."
+                } catch {
+                    // Offline: fine for a LAN-only camera (checked when it connects); a remote one needs its serial.
+                    if camera.config.remote && camera.config.serial.isEmpty {
+                        failure = "Couldn't reach the camera on this network to read its serial number. Be on the same Wi-Fi once, or type the serial (iCSee app → device info): \("\(error)".capitalizedFirst)"
+                    }
                 }
-                noPassword = camera.config.password.isEmpty
-            } catch V380Error.wrongPassword {
-                failure = camera.config.password.isEmpty ? "This camera has a password. Enter it above." : "Wrong password."
-            } catch {
-                // Offline is fine for a LAN-only camera (it's checked when it connects); remote setup needs the LAN once.
-                if camera.config.remote {
-                    failure = "Couldn't reach the camera on this network to set up remote access (be on the same Wi-Fi once): \("\(error)".capitalizedFirst)"
-                }
+            }
+            if failure == nil, camera.config.remote, camera.config.password.isEmpty, !noPassword {
+                failure = "Remote access needs the camera's password. If the camera has none, add it once on the same Wi-Fi to set one."
             }
             Diag.log("settings: iCSee check \(failure == nil ? (noPassword ? "no password" : "ok") : "failed")")
             DispatchQueue.main.async {
                 testing = false
                 serial = camera.config.serial
-                serialHost = camera.config.host
                 if let failure { testResult = (false, failure); return }
+                if let other = duplicate(of: camera.config) {
+                    let sameSerial = !other.config.serial.isEmpty && !camera.config.serial.isEmpty
+                    testResult = (false, sameSerial
+                        ? "That camera is already added as “\(other.name)”."
+                        : "“\(other.name)” uses this address too, and its serial number isn't known. If the camera there was replaced, edit “\(other.name)” instead (Save reads the new camera's serial), or remove it.")
+                    return
+                }
                 if noPassword { pendingCamera = camera; return }
                 commit(camera)
             }
+        }
+    }
+
+    /// Another saved iCSee camera that is the same device: same serial, or (when either serial is unknown)
+    /// the same address. Same address with different serials means the address passed to a new camera.
+    private func duplicate(of config: CameraConfig) -> SavedCamera? {
+        others.first { other in
+            guard other.config.kind == .icsee else { return false }
+            let a = other.config.serial, b = config.serial
+            if !a.isEmpty && !b.isEmpty { return a.caseInsensitiveCompare(b) == .orderedSame }
+            return !config.host.isEmpty && other.config.host.caseInsensitiveCompare(config.host) == .orderedSame
+                && other.config.port == config.port
         }
     }
 
@@ -404,7 +426,8 @@ struct CameraForm: View {
         testing = true; testResult = nil
         DispatchQueue.global().async {
             // With remote access, try each route on its own so both can be checked from home.
-            let routes: [ConnectionRoute?] = config.kind == .icsee && config.remote && !config.serial.isEmpty ? [.local, .remote] : [nil]
+            let routes: [ConnectionRoute?] = config.kind == .icsee && config.remote && !config.serial.isEmpty
+                ? (config.host.isEmpty ? [.remote] : [.local, .remote]) : [nil]
             var parts: [String] = [], allOK = true
             for route in routes {
                 let session = makeCameraSession(config)

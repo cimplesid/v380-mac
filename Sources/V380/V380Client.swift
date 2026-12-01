@@ -55,7 +55,8 @@ public struct CameraConfig: Codable, Equatable {
     public var deviceKey: String {
         switch kind {
         case .v380: return "v380:\(deviceId)"
-        case .icsee: return "icsee:\(host.lowercased()):\(port)"
+        // The serial identifies an iCSee camera; an IP address can pass to another camera (DHCP, a swap).
+        case .icsee: return serial.isEmpty ? "icsee:\(host.lowercased()):\(port)" : "icsee-sn:\(serial.lowercased())"
         }
     }
 
@@ -63,7 +64,9 @@ public struct CameraConfig: Codable, Equatable {
     public var addressLabel: String {
         switch kind {
         case .v380: return String(deviceId)
-        case .icsee: return port == Self.defaultICSeePort ? "iCSee · \(host)" : "iCSee · \(host):\(port)"
+        case .icsee:
+            if host.isEmpty { return "iCSee · remote only" }
+            return port == Self.defaultICSeePort ? "iCSee · \(host)" : "iCSee · \(host):\(port)"
         }
     }
 }

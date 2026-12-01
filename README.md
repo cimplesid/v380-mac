@@ -139,6 +139,7 @@ Give the camera a **fixed IP** in your router (a DHCP reservation), so the addre
 | Port | `34567` (leave the default) |
 | Username | Usually `admin` |
 | Device password | The **camera's** password, *not* your iCSee account password. Often empty on a new camera. |
+| Serial number | Leave empty: it's read from the camera on Save (or filled in by **Detect**). Type it only to add a camera remotely (see step 3). |
 | Remote access (away from home) | On, to watch from anywhere (see step 3) |
 
 Press **Test** to check the login. With Remote access on, it checks both routes, e.g.
@@ -152,6 +153,8 @@ the IP address is used.
 
 - **Save once at home.** On Save, OpenV380 reads the serial number from the camera over your
   network. After that it works from anywhere.
+- **Or add it remotely, without an IP address:** leave the IP empty, turn on Remote access, and enter
+  the **serial number** (iCSee app → the camera → device info) and the camera's password.
 - **The camera needs a password.** The iCSee cloud refuses remote logins to cameras that have none
   (see step 4).
 - **Badge:** the live view and grid show **LOCAL** (red) or **REMOTE** (green), so you know which
@@ -174,6 +177,13 @@ password"** popup:
   though anyone on your network can then watch and control the camera.
 
 If the camera *does* have a password and you left the field empty, OpenV380 tells you to enter it.
+
+### How cameras are identified
+
+An iCSee camera is identified by its **serial number**, not its IP address: an address can pass to
+another camera (your router's DHCP, or a camera swapped for a new one). So you can add a new camera
+at an address an old one used, and if a saved camera's address now answers with a different serial,
+OpenV380 won't show that other camera. With Remote access on, it uses the cloud instead.
 
 ### What works
 
