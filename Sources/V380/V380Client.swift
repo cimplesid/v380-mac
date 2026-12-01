@@ -412,7 +412,7 @@ public final class V380Session: CameraSession {
         p.putU32(config.deviceId, at: 4)
         p[8] = 1
         p.putU32(ticket, at: 9)
-        p.putASCII(config.username, at: 13, max: 32) // keep the account's username
+        p.putASCII(loginUsername ?? config.username, at: 13, max: 32) // the account's name, unchanged
         p.replaceSubrange(45..<61, with: salt)
         p.replaceSubrange(61..<(61 + min(sealed.count, 256 - 61)), with: sealed.prefix(256 - 61))
         let s = try TCPSocket(host: host, port: config.port, timeout: 5)
@@ -445,7 +445,10 @@ public final class V380Session: CameraSession {
             let s = try TCPSocket(host: relayIP, port: config.port, timeout: 5)
             defer { s.close() }
             try s.write(Self.passwordChangeRequest(deviceId: config.deviceId, host: cloudHostname, port: UInt32(config.port),
-                                                   username: username, newUsername: config.username,
+                                                   // Same as the current username: V380 Pro sends the account's
+                                                   // name in both fields. Sending "admin" here renamed a camera
+                                                   // whose account is its device ID, locking V380 Pro out.
+                                                   username: username, newUsername: username,
                                                    oldPassword: config.password, newPassword: newPassword))
             var reply: [UInt8]
             do {
