@@ -43,7 +43,7 @@ struct LiveGrid: View {
                 VStack(spacing: 8) {
                     Image(systemName: "eye.slash").font(.largeTitle).foregroundStyle(.secondary)
                     Text("Every camera is hidden from this view").foregroundStyle(.white)
-                    Text("Show them again in Settings → the camera → Show in the All view.")
+                    Text("Show them again with the eye button (bottom right), or in Settings → the camera → Show in the All view.")
                         .font(.callout).foregroundStyle(.white.opacity(0.7)).multilineTextAlignment(.center)
                 }
                 .padding()
@@ -54,6 +54,22 @@ struct LiveGrid: View {
                 HStack(spacing: 8) {
                     IconButton(symbol: pinned ? "pin.fill" : "pin", help: "Keep window on top") {
                         pinned.toggle(); onPinChange(pinned)
+                    }
+                    let hidden = model.cameras.filter(\.isHiddenInGrid)
+                    if !hidden.isEmpty {
+                        Menu {
+                            ForEach(hidden) { camera in
+                                Button("Show “\(camera.name)”") {
+                                    withAnimation(.easeInOut(duration: 0.2)) { model.setHiddenInGrid(camera.id, false) }
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "eye").foregroundStyle(.white)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .help("Show hidden cameras (\(hidden.count))")
                     }
                     IconButton(symbol: "arrow.clockwise", help: "Reconnect all") { model.reconnect() }
                     IconButton(symbol: "gearshape", help: "Settings", action: onSettings)

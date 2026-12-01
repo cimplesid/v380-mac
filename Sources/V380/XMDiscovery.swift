@@ -1,15 +1,85 @@
 import Darwin
 import Foundation
 
-/// An iCSee / XMEye camera found on the local network.
+/// A camera found on the local network.
 public struct DiscoveredCamera: Identifiable, Hashable {
-    public var id: String { host }
+    public var id: String { "\(kind.rawValue):\(host)" }
+    public var kind: CameraKind = .icsee
     public let host: String
     public let port: UInt16
-    /// From the broadcast search only (cameras found by the port scan have just an address).
+    /// iCSee: from the broadcast search only (cameras found by the port scan have just an address).
     public let name: String?
     public let serial: String?
     public let mac: String?
+    /// V380: the Device ID the camera announces.
+    public var deviceId: UInt32? = nil
+}
+
+/// Finds cameras of both kinds on the local network at once.
+public enum CameraDiscovery {
+    public static func find(seconds: TimeInterval = 3) -> [DiscoveredCamera] {
+        var icsee: [DiscoveredCamera] = [], v380: [DiscoveredCamera] = []
+        let group = DispatchGroup()
+        DispatchQueue.global().async(group: group) { icsee = XMDiscovery.find(seconds: seconds) }
+        DispatchQueue.global().async(group: group) { v380 = V380Discovery.find(seconds: seconds) }
+        group.wait()
+        return v380 + icsee
+    }
+}
+
+/// Finds V380 cameras on the local network: "NVDEVSEARCH^100" broadcast to UDP 10008; cameras answer on
+/// UDP 10009 with "NVDEVRESULT^200^mac^ip^mask^gateway^…^port(9)^…^deviceID(12)…" (field layout from the
+/// V380 SDK's DeviceScanner; "^100" replies are the older format, same positions for what we read).
+public enum V380Discovery {
+    public static func find(seconds: TimeInterval = 3) -> [DiscoveredCamera] {
+        let rx = udpSocket(port: 10009), tx = udpSocket(port: 10008, broadcast: true)
+        defer { if rx >= 0 { close(rx) }; if tx >= 0 { close(tx) } }
+        guard rx >= 0 || tx >= 0 else { return [] }
+        let request = Array("NVDEVSEARCH^100".utf8)
+        let targets = ["255.255.255.255"] + XMDiscovery.localBroadcasts()
+        var found: [String: DiscoveredCamera] = [:]
+        let deadline = Date().addingTimeInterval(seconds)
+        var lastSend = Date.distantPast
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while Date() < deadline {
+            if Date().timeIntervalSince(lastSend) >= 1, tx >= 0 {
+                for t in targets { XMDiscovery.sendTo(tx, request, t, 10008) }
+                lastSend = Date()
+            }
+            var fds = [rx, tx].filter { $0 >= 0 }.map { pollfd(fd: $0, events: Int16(POLLIN), revents: 0) }
+            guard poll(&fds, nfds_t(fds.count), 200) > 0 else { continue }
+            for pfd in fds where pfd.revents & Int16(POLLIN) != 0 {
+                let n = recv(pfd.fd, &buffer, buffer.count, 0)
+                guard n > 0 else { continue }
+                let text = String(decoding: buffer[0..<n].prefix { $0 != 0 }, as: UTF8.self)
+                guard text.hasPrefix("NVDEVRESULT") else { continue }
+                let fields = text.split(separator: "^", omittingEmptySubsequences: false).map(String.init)
+                guard fields.count > 12, let id = UInt32(fields[12].trimmingCharacters(in: .whitespaces)), id > 0 else { continue }
+                let host = fields[3]
+                found[host] = DiscoveredCamera(kind: .v380, host: host, port: UInt16(fields[9]) ?? 8800, name: nil,
+                                               serial: nil, mac: fields[2].isEmpty ? nil : fields[2], deviceId: id)
+            }
+        }
+        return found.values.sorted { $0.host < $1.host }
+    }
+
+    private static func udpSocket(port: UInt16, broadcast: Bool = false) -> Int32 {
+        let fd = socket(AF_INET, SOCK_DGRAM, 0)
+        guard fd >= 0 else { return -1 }
+        var on: Int32 = 1
+        let size = socklen_t(MemoryLayout<Int32>.size)
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, size)
+        setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &on, size)
+        if broadcast { setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &on, size) }
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        let ok = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        } == 0
+        if !ok && !broadcast { close(fd); return -1 } // the sender works from any port
+        return fd
+    }
 }
 
 /// Finds iCSee / XMEye cameras on the local network, two ways at once:
@@ -191,7 +261,9 @@ public enum XMDiscovery {
         } == 0
     }
 
-    private static func sendTo(_ fd: Int32, _ data: [UInt8], _ ip: String, _ port: UInt16) {
+    static func localBroadcasts() -> [String] { localInterfaces().map(\.broadcast) }
+
+    static func sendTo(_ fd: Int32, _ data: [UInt8], _ ip: String, _ port: UInt16) {
         var addr = sockaddr_in()
         addr.sin_family = sa_family_t(AF_INET)
         addr.sin_port = port.bigEndian

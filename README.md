@@ -20,7 +20,8 @@ directly on your local network, or from anywhere through the iCSee cloud. See [i
 ## Features
 
 - ✅ **Live view** in a floating, always-on-top window — one click on the menu-bar icon, or the global shortcut **⌃⌥V**
-- ✅ **Multiple cameras** — add as many as you like in Settings, switch between them with tabs (or keys **1–9**), and watch them all at once in the **All** grid (key **0**); double-click a tile to open that camera; **drag a tile onto another to reorder** (or drag cameras in Settings' list). The order is saved and used for the tabs and keys; **hide a camera from the grid** (the eye button on its tile, or *Show in the All view* in Settings), e.g. while it's unplugged
+- ✅ **Multiple cameras** — add as many as you like in Settings, switch between them with tabs (or keys **1–9**), and watch them all at once in the **All** grid (key **0**); double-click a tile to open that camera; **drag a tile onto another to reorder** (or drag cameras in Settings' list). The order is saved and used for the tabs and keys; **hide a camera from the grid** (the eye button on its tile, or *Show in the All view* in Settings), e.g. while it's unplugged; bring it back with the eye menu in the grid's corner
+- ✅ **Detect Cameras**: finds V380 and iCSee / XMEye cameras on your Wi-Fi and fills in their details (V380: the SDK's `NVDEVSEARCH` broadcast; iCSee: Xiongmai's IP search plus a port scan)
 - ✅ **SD-card recordings** — a 24-hour timeline (motion / alarm / normal, colour-coded), clip list, and seek
 - ✅ **Fast playback** — **1×–32×** (16×/32× scan by keyframes)
 - ✅ **Download a clip** as a standard **.mp4** — 15s / 30s / 1m / 5m, a **custom length** (decimals like 2.5 min), or to the end. No re-encoding, so it's fast and lossless
@@ -54,7 +55,8 @@ Keychain, entered on first run.
 - macOS 13 or later (Apple Silicon or Intel)
 - Swift toolchain (Xcode command-line tools) to build
 - **V380:** your camera's **Device ID** and **device password** (shown in the V380 Pro app under
-  the camera's name; this is the camera's own password, **not** your V380 account password)
+  the camera's name; this is the camera's own password, **not** your V380 account password).
+  On the same Wi-Fi, **Detect Cameras** in Settings fills in the Device ID for you.
 - **iCSee / XMEye:** the camera's IP address on your network (see [iCSee cameras](#icsee-cameras))
 
 ## Build & install
@@ -115,10 +117,10 @@ local network, and with **Remote access** on, from anywhere through the iCSee cl
 
 ### 1. Find the camera's IP address
 
-Do this once, on the same Wi-Fi as the camera. The easy way: press **Detect** next to the IP
-address field. OpenV380 searches the network (Xiongmai's broadcast search plus a quick scan for
-port 34567) and lists the cameras it finds; click one to fill in its address. Cameras that answer
-the search also give their serial number, which saves a step for remote access.
+Do this once, on the same Wi-Fi as the camera. The easy way: press **Detect Cameras** at the top
+of the camera form. OpenV380 searches the network and lists the cameras it finds, V380 ones too;
+click one to fill in its type and address. Cameras that answer Xiongmai's search also give their
+serial number, which saves a step for remote access.
 
 Otherwise, look it up:
 
@@ -135,11 +137,11 @@ Give the camera a **fixed IP** in your router (a DHCP reservation), so the addre
 |---|---|
 | Camera type | **iCSee / XMEye** |
 | Name | Anything, e.g. "Living room" |
-| IP address | From step 1 (or press **Detect**), e.g. `192.168.1.50` |
+| IP address | From step 1 (or press **Detect Cameras**), e.g. `192.168.1.50` |
 | Port | `34567` (leave the default) |
 | Username | Usually `admin` |
 | Device password | The **camera's** password, *not* your iCSee account password. Often empty on a new camera. |
-| Serial number | Leave empty: it's read from the camera on Save (or filled in by **Detect**). Type it only to add a camera remotely (see step 3). |
+| Serial number | Leave empty: it's read from the camera on Save (or filled in by **Detect Cameras**). Type it only to add a camera remotely (see step 3). |
 | Remote access (away from home) | On, to watch from anywhere (see step 3) |
 
 Press **Test** to check the login. With Remote access on, it checks both routes, e.g.

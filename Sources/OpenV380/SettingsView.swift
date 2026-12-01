@@ -227,6 +227,23 @@ struct CameraForm: View {
                 }
             }
             Section {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(camera == nil ? "Find cameras on this network" : "Detect cameras on this network")
+                        Text("V380 and iCSee / XMEye cameras on the same Wi-Fi fill in automatically.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if detecting { ProgressView().controlSize(.small) }
+                    Button { detect() } label: { Label("Detect Cameras", systemImage: "dot.radiowaves.left.and.right") }
+                        .disabled(detecting)
+                        .popover(isPresented: Binding(get: { detected != nil }, set: { if !$0 { detected = nil } }),
+                                 arrowEdge: .bottom) {
+                            DetectedList(cameras: detected ?? [], others: others, current: camera) { pick($0) }
+                        }
+                }
+            }
+            Section {
                 Picker("Camera type", selection: $kind) {
                     Text("V380 / V380 Pro").tag(CameraKind.v380)
                     Text("iCSee / XMEye").tag(CameraKind.icsee)
@@ -236,17 +253,7 @@ struct CameraForm: View {
                 if kind == .v380 {
                     TextField("Device ID", text: $deviceId, prompt: Text("From the V380 Pro app"))
                 } else {
-                    HStack {
-                        TextField("IP address", text: $host, prompt: Text("e.g. 192.168.1.50"))
-                        if detecting { ProgressView().controlSize(.small) }
-                        Button("Detect") { detect() }
-                            .disabled(detecting)
-                            .help("Find iCSee / XMEye cameras on this network")
-                            .popover(isPresented: Binding(get: { detected != nil }, set: { if !$0 { detected = nil } }),
-                                     arrowEdge: .bottom) {
-                                DetectedList(cameras: detected ?? [], others: others, current: camera) { pick($0) }
-                            }
-                    }
+                    TextField("IP address", text: $host, prompt: Text("e.g. 192.168.1.50"))
                     TextField("Port", text: $port, prompt: Text(String(CameraConfig.defaultICSeePort)))
                 }
                 Toggle("Show in the All view", isOn: $showInGrid)
@@ -318,16 +325,21 @@ struct CameraForm: View {
     private func detect() {
         detecting = true; testResult = nil
         DispatchQueue.global().async {
-            let found = XMDiscovery.find()
+            let found = CameraDiscovery.find()
             Diag.log("settings: detect found \(found.count) camera(s)")
             DispatchQueue.main.async { detecting = false; detected = found }
         }
     }
 
     private func pick(_ found: DiscoveredCamera) {
-        host = found.host
-        port = String(found.port)
-        if let s = found.serial { serial = s }
+        kind = found.kind
+        if found.kind == .v380 {
+            if let id = found.deviceId { deviceId = String(id) }
+        } else {
+            host = found.host
+            port = String(found.port)
+            if let s = found.serial { serial = s }
+        }
         detected = nil
         testResult = nil
     }
@@ -582,8 +594,8 @@ struct DetectedList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if cameras.isEmpty {
-                Text("No iCSee / XMEye cameras found").font(.headline)
-                Text("Make sure this Mac is on the same Wi-Fi as the camera and the camera is powered on. You can still type its IP address.")
+                Text("No cameras found").font(.headline)
+                Text("Make sure this Mac is on the same Wi-Fi as the camera and the camera is powered on. You can still enter its details below.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
                 Text("Cameras on this network").font(.headline)
@@ -592,7 +604,7 @@ struct DetectedList: View {
                         HStack {
                             Image(systemName: "video.fill").foregroundStyle(.secondary)
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(camera.name ?? "iCSee / XMEye camera")
+                                Text(camera.name ?? (camera.kind == .v380 ? "V380 camera" : "iCSee / XMEye camera"))
                                 Text(detail(camera)).font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
@@ -609,10 +621,24 @@ struct DetectedList: View {
     }
 
     private func detail(_ c: DiscoveredCamera) -> String {
-        var parts = [c.port == CameraConfig.defaultICSeePort ? c.host : "\(c.host):\(c.port)"]
-        if let added = others.first(where: { $0.config.kind == .icsee && ($0.config.host == c.host || (c.serial != nil && $0.config.serial == c.serial)) }) {
+        if c.kind == .v380 {
+            var parts = ["V380", c.host]
+            if let id = c.deviceId { parts.append("Device ID \(id)") }
+            if let added = others.first(where: { $0.config.kind == .v380 && $0.config.deviceId == c.deviceId }) {
+                parts.append("already added as “\(added.name)”")
+            } else if let current, current.config.kind == .v380, current.config.deviceId == c.deviceId {
+                parts.append("this camera")
+            }
+            return parts.joined(separator: " · ")
+        }
+        var parts = ["iCSee", c.port == CameraConfig.defaultICSeePort ? c.host : "\(c.host):\(c.port)"]
+        let sameCamera = { (config: CameraConfig) -> Bool in
+            config.kind == .icsee && (c.serial != nil && !config.serial.isEmpty
+                ? config.serial.caseInsensitiveCompare(c.serial!) == .orderedSame : config.host == c.host)
+        }
+        if let added = others.first(where: { sameCamera($0.config) }) {
             parts.append("already added as “\(added.name)”")
-        } else if let current, current.config.host == c.host {
+        } else if let current, sameCamera(current.config) {
             parts.append("this camera")
         }
         if c.serial != nil { parts.append("serial found") }

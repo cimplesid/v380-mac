@@ -48,9 +48,13 @@ let sub = flag("--sd"), talkTest = flag("--talk"), icsee = flag("--icsee"), remo
 if CommandLine.arguments.contains("--discover") {
     let t0 = Date()
     if CommandLine.arguments.contains("-v") { XMDiscovery.log = { print($0) } }
-    let found = XMDiscovery.find()
+    let found = CameraDiscovery.find()
     for c in found {
-        print("\(c.host):\(c.port)  \(c.name ?? "-")  serial \(c.serial == nil ? "unknown" : "known")  mac \(c.mac ?? "-")")
+        if c.kind == .v380 {
+            print("V380   \(c.host):\(c.port)  device ID \(c.deviceId.map { _ in "found" } ?? "-")  mac \(c.mac ?? "-")")
+        } else {
+            print("iCSee  \(c.host):\(c.port)  \(c.name ?? "-")  serial \(c.serial == nil ? "unknown" : "known")  mac \(c.mac ?? "-")")
+        }
     }
     print(String(format: "[discover] %d camera(s) in %.1fs", found.count, Date().timeIntervalSince(t0)))
     exit(0)
