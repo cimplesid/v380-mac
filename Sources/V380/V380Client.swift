@@ -76,9 +76,12 @@ public enum V380Error: Error, CustomStringConvertible {
     case wrongPassword, wrongUsername, wrongDeviceId
     case loginFailed(UInt32)
     case streamRefused(Int32)
+    /// The cloud can't reach the camera (unplugged, no Wi-Fi). Worth retrying later.
+    case offline(String)
 
     public var description: String {
         switch self {
+        case .offline(let m): return m
         case .badResponse(let m): return "unexpected reply from camera: \(m)"
         case .wrongPassword: return "wrong camera password"
         case .wrongUsername: return "wrong camera username"

@@ -95,6 +95,7 @@ final class XMCloudStream: XMByteStream {
         for host in masterHosts { for ip in UDPSocket.resolve(host) where !candidates.contains(ip) { candidates.append(ip) } }
         guard !candidates.isEmpty else { throw SocketError.connectFailed("can't resolve the iCSee cloud (no internet?)") }
         var natServer: sockaddr_in?
+        var masterAnswered = false
         lookup: for round in 0..<2 {
             for ip in candidates {
                 try stop()
@@ -104,6 +105,7 @@ final class XMCloudStream: XMByteStream {
                 discovery.putASCII("1234567890ab", at: 4, size: 100)
                 if let reply = udp.request(discovery, to: UDPSocket.address(ip, 7999), timeout: 1.5, expect: Cmd.masterRsp),
                    reply.count >= 24 {
+                    masterAnswered = true
                     let named = reply.ascii(4, 20)
                     if !named.isEmpty { master = named }
                 }
@@ -113,7 +115,7 @@ final class XMCloudStream: XMByteStream {
                                                   expect: Cmd.natServerRsp), reply.count >= 140 else { continue }
                     let status = Int32(bitPattern: reply.u32(4))
                     guard status == 1 else {
-                        throw V380Error.badResponse("the iCSee cloud says this camera is offline (status \(status))")
+                        throw V380Error.offline("camera is offline (the iCSee cloud can't reach it, status \(status))")
                     }
                     let port = reply.u32(128)
                     natServer = UDPSocket.address(reply.ascii(108, 20), UInt16(port == 0 ? 8765 : min(port, 65535)))
@@ -122,7 +124,11 @@ final class XMCloudStream: XMByteStream {
             }
             if round == 0 { log("[cloud] lookup got no answer, retrying") }
         }
-        guard let natServer else { throw SocketError.connectFailed("the iCSee cloud didn't answer (UDP blocked?)") }
+        guard let natServer else {
+            // The cloud is reachable but has nothing for this serial: seen for an unplugged camera.
+            if masterAnswered { throw V380Error.offline("camera is offline (the iCSee cloud can't reach it)") }
+            throw SocketError.connectFailed("the iCSee cloud didn't answer (no internet, or UDP blocked?)")
+        }
         log("[cloud] camera is online (\(elapsed()))")
 
         // 2. Our public address, then PeerConnect.

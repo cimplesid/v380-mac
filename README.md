@@ -20,7 +20,7 @@ directly on your local network, or from anywhere through the iCSee cloud. See [i
 ## Features
 
 - ✅ **Live view** in a floating, always-on-top window — one click on the menu-bar icon, or the global shortcut **⌃⌥V**
-- ✅ **Multiple cameras** — add as many as you like in Settings, switch between them with tabs (or keys **1–9**), and watch them all at once in the **All** grid (key **0**); double-click a tile to open that camera; **drag a tile onto another to reorder** (or drag cameras in Settings' list). The order is saved and used for the tabs and keys
+- ✅ **Multiple cameras** — add as many as you like in Settings, switch between them with tabs (or keys **1–9**), and watch them all at once in the **All** grid (key **0**); double-click a tile to open that camera; **drag a tile onto another to reorder** (or drag cameras in Settings' list). The order is saved and used for the tabs and keys; **hide a camera from the grid** (the eye button on its tile, or *Show in the All view* in Settings), e.g. while it's unplugged
 - ✅ **SD-card recordings** — a 24-hour timeline (motion / alarm / normal, colour-coded), clip list, and seek
 - ✅ **Fast playback** — **1×–32×** (16×/32× scan by keyframes)
 - ✅ **Download a clip** as a standard **.mp4** — 15s / 30s / 1m / 5m, a **custom length** (decimals like 2.5 min), or to the end. No re-encoding, so it's fast and lossless

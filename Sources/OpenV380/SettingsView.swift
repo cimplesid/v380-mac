@@ -46,7 +46,8 @@ struct SettingsView: View {
                     ForEach(model.cameras) { camera in
                         VStack(alignment: .leading, spacing: 2) {
                             Text(camera.name)
-                            Text(camera.config.addressLabel).font(.caption).foregroundStyle(.secondary)
+                            Text(camera.config.addressLabel + (camera.isHiddenInGrid ? " · hidden from All" : ""))
+                                .font(.caption).foregroundStyle(.secondary)
                         }
                         .tag(Pane.camera(camera.id))
                     }
@@ -123,6 +124,7 @@ struct CameraForm: View {
     @State private var username: String
     @State private var password: String
     @State private var remote: Bool
+    @State private var showInGrid: Bool
     @State private var serial: String
     @State private var detecting = false
     @State private var detected: [DiscoveredCamera]?
@@ -148,6 +150,7 @@ struct CameraForm: View {
         _username = State(initialValue: camera?.config.username ?? "admin")
         _password = State(initialValue: camera?.config.password ?? "")
         _remote = State(initialValue: camera?.config.remote ?? false)
+        _showInGrid = State(initialValue: !(camera?.isHiddenInGrid ?? false))
         _serial = State(initialValue: camera?.config.serial ?? "")
     }
 
@@ -203,7 +206,7 @@ struct CameraForm: View {
         config.password = password
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return .success(SavedCamera(id: camera?.id ?? UUID(), name: trimmed.isEmpty ? camera?.name ?? defaultName : trimmed,
-                                    config: config))
+                                    config: config, hiddenInGrid: showInGrid ? nil : true))
     }
 
     struct ValidationError: Error, ExpressibleByStringLiteral {
@@ -246,6 +249,8 @@ struct CameraForm: View {
                     }
                     TextField("Port", text: $port, prompt: Text(String(CameraConfig.defaultICSeePort)))
                 }
+                Toggle("Show in the All view", isOn: $showInGrid)
+                    .help("Turn off to leave this camera out of the All grid (e.g. while it's unplugged). It stays in the tabs.")
                 TextField("Username", text: $username)
                 SecureField("Device password", text: $password, prompt: kind == .icsee ? Text("Often empty") : nil)
                 if kind == .icsee {

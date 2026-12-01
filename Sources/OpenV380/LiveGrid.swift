@@ -12,7 +12,7 @@ struct LiveGrid: View {
 
     var body: some View {
         GeometryReader { geo in
-            let cameras = model.cameras
+            let cameras = model.gridCameras
             let columns = Self.columns(count: cameras.count, in: geo.size)
             let rows = max(1, Int((Double(cameras.count) / Double(columns)).rounded(.up)))
             let spacing: CGFloat = 2
@@ -28,7 +28,8 @@ struct LiveGrid: View {
                                      onOpen: { model.select(.camera(camera.id)) },
                                      onDropCamera: { dragged in
                                          withAnimation(.easeInOut(duration: 0.2)) { model.moveCamera(dragged, to: camera.id) }
-                                     })
+                                     },
+                                     onHide: { withAnimation(.easeInOut(duration: 0.2)) { model.setHiddenInGrid(camera.id, true) } })
                             .frame(width: tile.width, height: tile.height)
                         }
                     }
@@ -37,6 +38,17 @@ struct LiveGrid: View {
             }
         }
         .padding(.top, topInset + 8)
+        .overlay {
+            if model.gridCameras.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "eye.slash").font(.largeTitle).foregroundStyle(.secondary)
+                    Text("Every camera is hidden from this view").foregroundStyle(.white)
+                    Text("Show them again in Settings → the camera → Show in the All view.")
+                        .font(.callout).foregroundStyle(.white.opacity(0.7)).multilineTextAlignment(.center)
+                }
+                .padding()
+            }
+        }
         .overlay(alignment: .bottomTrailing) {
             if hovering {
                 HStack(spacing: 8) {
@@ -77,6 +89,8 @@ struct LiveTile: View {
     let onOpen: () -> Void
     /// Another tile was dropped on this one: move that camera here.
     let onDropCamera: (UUID) -> Void
+    /// Hide this camera from the All grid.
+    let onHide: () -> Void
     @State private var hovering = false
     @State private var dropTargeted = false
 
@@ -123,6 +137,11 @@ struct LiveTile: View {
                     }
                     Spacer(minLength: 4)
                     if hovering {
+                        Button(action: onHide) {
+                            Image(systemName: "eye.slash").frame(width: 18, height: 16)
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Hide from the All view (show it again in Settings)")
                         Button(action: onOpen) {
                             Image(systemName: "arrow.up.left.and.arrow.down.right").frame(width: 18, height: 16)
                         }

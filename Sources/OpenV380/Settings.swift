@@ -7,6 +7,10 @@ struct SavedCamera: Codable, Identifiable, Equatable {
     var id = UUID()
     var name: String
     var config: CameraConfig
+    /// Left out of the All grid (e.g. a camera that's unplugged for now). Optional so older saves decode.
+    var hiddenInGrid: Bool? = nil
+
+    var isHiddenInGrid: Bool { hiddenInGrid == true }
 }
 
 /// Camera logins (name, device ID, username, password) live in one macOS Keychain item.

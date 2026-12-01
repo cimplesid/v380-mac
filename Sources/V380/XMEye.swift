@@ -327,6 +327,7 @@ public final class XMSession: CameraSession {
         }
         guard !routes.isEmpty else { throw V380Error.badResponse("no IP address set for this camera") }
         var lastError: Error = SocketError.closed
+        var offline: V380Error?, localCredentialError = false
         for route in routes {
             if isCancelled { throw SocketError.closed }
             do {
@@ -358,7 +359,17 @@ public final class XMSession: CameraSession {
             } catch {
                 log("[icsee] \(route == .local ? "LAN" : "cloud") connection failed: \(error)")
                 lastError = error
+                if case V380Error.offline = error { offline = error as? V380Error }
+                if route == .local, let e = error as? V380Error, e.isCredentialError { localCredentialError = true }
             }
+        }
+        // The cloud's "offline" is the real story: a wrong password at the old address most likely means another
+        // camera has that address now (and a credential error would stop the app from retrying).
+        if let offline {
+            if localCredentialError && !config.serial.isEmpty {
+                throw V380Error.offline("camera is offline (the iCSee cloud can't reach it). The camera at \(host) didn't accept this password, so it's probably a different camera")
+            }
+            throw offline
         }
         throw lastError
     }

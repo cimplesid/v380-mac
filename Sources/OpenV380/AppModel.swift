@@ -166,6 +166,23 @@ final class AppModel: ObservableObject {
         refreshStreams()
     }
 
+    /// The cameras shown in the All grid.
+    var gridCameras: [SavedCamera] { cameras.filter { !$0.isHiddenInGrid } }
+
+    /// Shows or hides a camera in the All grid (it stays in the tabs). Saved with the cameras.
+    func setHiddenInGrid(_ id: UUID, _ hidden: Bool) {
+        guard let index = cameras.firstIndex(where: { $0.id == id }), cameras[index].isHiddenInGrid != hidden else { return }
+        var updated = cameras
+        updated[index].hiddenInGrid = hidden ? true : nil
+        do {
+            try SettingsStore.saveCameras(updated)
+            cameras = updated
+            refreshStreams()
+        } catch {
+            Diag.log("hide in grid failed: \(error.localizedDescription)")
+        }
+    }
+
     /// Moves a camera to `target`'s place. The order is that of the tabs, the grid and keys 1–9, and is saved.
     func moveCamera(_ id: UUID, to target: UUID) {
         guard id != target, let from = cameras.firstIndex(where: { $0.id == id }),
@@ -213,7 +230,7 @@ final class AppModel: ObservableObject {
 
     private var visibleLiveCameras: [SavedCamera] {
         guard windowOpen, mode == .live else { return [] }
-        if selection == .grid { return cameras }
+        if selection == .grid { return gridCameras } // hidden ones don't connect either
         return selectedCamera.map { [$0] } ?? []
     }
 
