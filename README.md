@@ -23,7 +23,8 @@ directly on your local network, or from anywhere through the iCSee cloud. See [i
 |---|:---:|:---:|
 | Live view | ✅ | ✅ |
 | HD / SD stream | ✅ ¹ | ✅ |
-| Live audio (listen) | ⬜ ² | ✅ |
+| Live audio (listen) | ✅ ² | ✅ |
+| Recording audio (playback) | ✅ ² | ✅ |
 | Talk (Mac mic → camera speaker) | ✅ | ✅ |
 | PTZ (pan / tilt) | ✅ | ✅ |
 | Camera light | ✅ | ✅ |
@@ -39,7 +40,7 @@ directly on your local network, or from anywhere through the iCSee cloud. See [i
 | Change the camera password | ✅ | — |
 
 ¹ Some V380 cameras encrypt their SD stream with a key OpenV380 doesn't know; those switch to HD automatically.
-² V380 live audio is encrypted with an uncracked key on the tested model.
+² V380 audio is AES-encrypted IMA-ADPCM; see [A note on audio](#a-note-on-audio).
 ³ V380 cameras are always reached through V380's cloud relay, so an internet connection is needed even at home.
 ⁴ Needs a camera password (the iCSee cloud refuses cameras without one) and the camera's serial number,
 read automatically on Save. Remote video uses the SD stream.
@@ -61,7 +62,7 @@ accepts that, OpenV380 offers to set one. A camera that isn't on Wi-Fi yet still
 - ✅ **Windows remember their place**: the live view, camera grid, recordings and Settings each reopen where you left them
 - ✅ **PTZ** (pan/tilt) via a press-and-hold d-pad, for cameras with motors
 - ✅ **Camera light** (white LED / floodlight) toggle
-- ✅ **Live audio** with mute / unmute (off by default; iCSee, see the table)
+- ✅ **Live audio** with mute / unmute (off by default; **M**). Only a single camera's view plays sound; the All grid is silent
 - ✅ **Talk through the camera** — two-way audio like V380 Pro's talk button: click the mic (or press **T**) and your Mac's microphone plays on the camera's speaker
 - ✅ **Works from anywhere**: V380 through V380's cloud with just your Device ID + password; iCSee through the iCSee cloud by serial number (P2P or relay). No RTSP/ONVIF setup, no port forwarding, no account
 - ✅ **Password setup for iCSee**: cameras that ship without a password get a popup to set one (needed for remote access)
@@ -69,7 +70,6 @@ accepts that, OpenV380 offers to set one. A camera that isn't on Wi-Fi yet still
 
 Roadmap:
 
-- ⬜ V380 live audio (encrypted with an uncracked key on the tested model)
 - ⬜ V380 SD stream on cameras that encrypt it with an unknown key (they use HD for now)
 
 ## Download
@@ -134,10 +134,14 @@ Highlights, in case they help the next person:
 
 ### A note on audio
 
-On the camera tested, recorded audio is encrypted silence (the camera stores no sound on
-the SD card), and live audio is encrypted with a key that isn't the video key. OpenV380
-plays audio when it can decode it and stays silent (rather than blasting static) when it
-can't. Cracking live-audio encryption is an open item.
+Newer V380 cameras send audio (frame type `0x16` live, `22` in recordings) as a 16-byte header
+plus a 256-byte block encrypted with AES-ECB using the session's media key (the same key as the
+video). Decrypted, each block is self-contained IMA-ADPCM: an int16 starting sample, the step
+index, a zero byte, then 252 bytes of 4-bit samples, **low nibble first**, giving 504 samples at
+8 kHz. Each block's end state matches the next block's header, which is how the nibble order
+was confirmed. Older cameras' A-law and continuous-ADPCM audio still work. OpenV380 stays
+silent (rather than playing static) if a stream's audio can't be decoded. Recordings made
+while the camera heard nothing decrypt to plain silence.
 
 ## iCSee cameras
 
