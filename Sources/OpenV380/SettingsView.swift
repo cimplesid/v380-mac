@@ -130,6 +130,7 @@ struct CameraForm: View {
     @State private var detected: [DiscoveredCamera]?
     /// The camera turned out to have no password: the camera waiting for one to be set before saving.
     @State private var pendingCamera: SavedCamera?
+    @State private var changingV380Password = false
     @State private var testResult: (ok: Bool, message: String)?
     @State private var testing = false
     @State private var confirmRemove = false
@@ -290,12 +291,22 @@ struct CameraForm: View {
                 if onRemove != nil {
                     Button("Remove Camera", role: .destructive) { confirmRemove = true }
                 }
+                if let camera, camera.config.kind == .v380, kind == .v380 {
+                    Button("Change Password…") { changingV380Password = true }.disabled(testing)
+                }
                 Button("Test") { test() }.disabled(testing)
                 Button(camera == nil ? "Add" : "Save") { save() }
                     .keyboardShortcut(.defaultAction)
             }
         }
         .formStyle(.grouped)
+        .sheet(isPresented: $changingV380Password) {
+            SetPasswordSheet(required: true,
+                             setPassword: { new, done in changeV380Password(new, done: done) },
+                             skip: { changingV380Password = false },
+                             cancel: { changingV380Password = false },
+                             changeMode: true, maxLength: V380Session.maxPasswordLength)
+        }
         .sheet(item: $pendingCamera) { camera in
             SetPasswordSheet(required: camera.config.remote,
                              setPassword: { new, done in setPassword(new, on: camera, done: done) },
@@ -432,6 +443,40 @@ struct CameraForm: View {
         }
     }
 
+    /// V380: log in (proves the current password), send the change, log in with the new password to check it,
+    /// and only then save it.
+    private func changeV380Password(_ new: String, done: @escaping (String?) -> Void) {
+        guard let saved = camera else { done("Save the camera first."); return }
+        DispatchQueue.global().async {
+            var message: String?
+            do {
+                let session = V380Session(config: saved.config)
+                session.log = { Diag.log("password \($0)") }
+                try session.authenticateAnywhere()
+                try session.changePassword(to: new)
+                var check = saved.config
+                check.password = new
+                let verify = V380Session(config: check)
+                verify.log = { Diag.log("password check \($0)") }
+                do { try verify.authenticateAnywhere() } catch {
+                    message = "The camera accepted the change, but logging in with the new password failed (\(error)). Your old password may still work; nothing was saved."
+                }
+            } catch {
+                message = "Couldn't change the password: \("\(error)".capitalizedFirst)"
+            }
+            Diag.log("settings: V380 password change \(message == nil ? "ok" : "failed")")
+            DispatchQueue.main.async {
+                done(message)
+                guard message == nil else { return }
+                var updated = saved
+                updated.config.password = new
+                password = new
+                changingV380Password = false
+                commit(updated)
+            }
+        }
+    }
+
     /// Sets the new password on the camera (over the LAN), then saves the camera with it.
     private func setPassword(_ new: String, on camera: SavedCamera, done: @escaping (String?) -> Void) {
         DispatchQueue.global().async {
@@ -526,6 +571,9 @@ struct SetPasswordSheet: View {
     var setPassword: (String, @escaping (String?) -> Void) -> Void
     var skip: () -> Void
     var cancel: () -> Void
+    /// V380 "Change Password": its own wording, no skipping, and the camera's length limit.
+    var changeMode = false
+    var maxLength: Int? = nil
 
     @State private var first = ""
     @State private var second = ""
@@ -537,6 +585,14 @@ struct SetPasswordSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            if changeMode {
+                Label("Change camera password", systemImage: "key.fill").font(.headline)
+                Text("Sets a new password on the camera through V380's cloud. OpenV380 logs in with the new password to check it before saving it. V380 Pro on your phone will need the new password too.")
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("Up to \(maxLength ?? 15) characters. Tip: to check that this works with your camera without changing anything, enter the current password as the new one first.")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
             Label("This camera has no password", systemImage: "lock.open.fill")
                 .font(.headline).foregroundStyle(.orange)
             Text(required
@@ -546,6 +602,7 @@ struct SetPasswordSheet: View {
             Text("OpenV380 sets it on the camera over your network. The iCSee phone app will ask for the new password once, so keep it somewhere safe.")
                 .font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            }
 
             VStack(spacing: 8) {
                 if reveal {
@@ -582,9 +639,9 @@ struct SetPasswordSheet: View {
             HStack {
                 if busy { ProgressView().controlSize(.small) }
                 Spacer()
-                Button(required ? "Cancel" : "Not Now") { required ? cancel() : skip() }
+                Button(required || changeMode ? "Cancel" : "Not Now") { required || changeMode ? cancel() : skip() }
                     .keyboardShortcut(.cancelAction)
-                Button("Set Password") { submit() }
+                Button(changeMode ? "Change Password" : "Set Password") { submit() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(busy || first.isEmpty)
             }
@@ -597,13 +654,14 @@ struct SetPasswordSheet: View {
         let alphabet = Array("abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789")
         var pick: String
         repeat {
-            pick = String((0..<16).map { _ in alphabet.randomElement()! })
+            pick = String((0..<min(16, maxLength ?? 16)).map { _ in alphabet.randomElement()! })
         } while !(pick.contains(where: \.isLowercase) && pick.contains(where: \.isUppercase) && pick.contains(where: \.isNumber))
         first = pick; second = pick; generated = pick; copied = false; error = nil
     }
 
     private func submit() {
-        guard first.count >= 6 else { error = "Use at least 6 characters."; return }
+        guard first.count >= (changeMode ? 1 : 6) else { error = changeMode ? "Enter a password." : "Use at least 6 characters."; return }
+        if let maxLength, first.count > maxLength { error = "Use at most \(maxLength) characters."; return }
         guard first == second else { error = "The two passwords don't match."; return }
         busy = true; error = nil
         setPassword(first) { message in

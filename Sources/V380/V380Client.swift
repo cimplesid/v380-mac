@@ -1,4 +1,5 @@
 import CommonCrypto
+import CryptoKit
 import Foundation
 
 /// Which protocol a camera speaks.
@@ -346,6 +347,88 @@ public final class V380Session: CameraSession {
             mediaKey.putU32(0x8280_0df0, at: 12)
         }
         log("[auth] ok \(name) deviceVersion=\(deviceVersion) deviceType=\(resp[21]) camType=\(resp[22])")
+    }
+
+    // MARK: - Password change (cmd 118 -> 218)
+
+    /// The longest new password the camera can take: its ciphertext field holds 32 bytes, which PKCS7 fills
+    /// at 16 characters (V380 Pro copies only 32 bytes, so longer passwords would arrive cut off).
+    public static let maxPasswordLength = 15
+
+    /// Tools: use this relay without logging in (e.g. to test a request that proves the password itself).
+    public func useRelay(_ ip: String) { relayIP = ip }
+
+    /// Changes the camera's password through the V380 cloud relay, as V380 Pro 2.2.92 does
+    /// (DeviceAccountSetting.setAccountMessageMRServerEX). Call after `authenticateAnywhere()` (it uses the
+    /// relay that login found, and proves the current password). The 256-byte request:
+    /// 0 cmd 118 · 4 client type · 8 "<id>.nvdvr.net" · 58 port · 62 username · 94 marker 7F 6F 5F 64 ·
+    /// 98 salt (16 chars) ·
+    /// 114 old-password ciphertext[0..<12] · 126 user ID · 130 new username · 162 new-password ciphertext (32) ·
+    /// 194 device ID · 198 old-password ciphertext[12...]. Each ciphertext is AES/ECB/PKCS7 with the static key,
+    /// then with the salt. Reply: 218, then 1001 = done, or an error in the next field.
+    public func changePassword(to newPassword: String) throws {
+        guard !newPassword.isEmpty, newPassword.utf8.count <= Self.maxPasswordLength else {
+            throw V380Error.badResponse("the new password must be 1–\(Self.maxPasswordLength) characters")
+        }
+        guard !relayIP.isEmpty else { throw SocketError.connectFailed("log in first (no relay)") }
+        // V380 Pro sends its own username first; the login that works for some cameras uses the device ID.
+        var usernames = [config.username]
+        if !usernames.contains(String(config.deviceId)) { usernames.append(String(config.deviceId)) }
+        var lastError: Error = V380Error.badResponse("no reply")
+        for username in usernames {
+            let s = try TCPSocket(host: relayIP, port: config.port, timeout: 5)
+            defer { s.close() }
+            try s.write(Self.passwordChangeRequest(deviceId: config.deviceId, host: cloudHostname, port: UInt32(config.port),
+                                                   username: username, oldPassword: config.password, newPassword: newPassword))
+            var reply = try s.readSome(max: 412, timeout: 10)
+            while reply.count < 12, (try? s.waitReadable(1)) == true { reply += try s.readSome(max: 412 - reply.count, timeout: 1) }
+            guard reply.count >= 12, reply.u32(0) == 218 else {
+                throw V380Error.badResponse("password change reply \(Array(reply.prefix(8)).hex)")
+            }
+            let value = reply.u32(4), detail = reply.u32(8)
+            log("[password] reply \(value)/\(detail) (username \(username == config.username ? "as saved" : "device ID"))")
+            if value == 1001 { return }
+            switch detail {
+            case 1011: lastError = V380Error.wrongUsername; continue // try the next username
+            case 1012: throw V380Error.wrongPassword
+            case 1013: throw V380Error.badResponse("the camera says this login may not change the password")
+            default: throw V380Error.badResponse("camera refused the new password (\(value)/\(detail))")
+            }
+        }
+        throw lastError
+    }
+
+    static func passwordChangeRequest(deviceId: UInt32, host: String, port: UInt32, username: String,
+                                      oldPassword: String, newPassword: String) -> [UInt8] {
+        let staticKey = Array("macrovideo+*#!^@".utf8)
+        let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789".utf8)
+        let salt = (0..<16).map { _ in alphabet.randomElement()! }
+        let seal = { (pw: String) in aesECBEncryptPKCS7(aesECBEncryptPKCS7(Array(Self.devicePassword(pw).utf8), key: staticKey), key: salt) }
+        let old = seal(oldPassword), new = seal(newPassword)
+        var p = [UInt8](repeating: 0, count: 256)
+        p.putU32(118, at: 0)
+        p.putU32(1022, at: 4) // client type, as in our relay login
+        p.putASCII(host, at: 8, max: 50)
+        p.putU32(port, at: 58)
+        p.putASCII(username, at: 62, max: 32)
+        p.replaceSubrange(94..<98, with: [0x7F, 0x6F, 0x5F, 0x64]) // marks the encrypted-password format
+        p.replaceSubrange(98..<114, with: salt)
+        p.replaceSubrange(114..<126, with: old.prefix(12))
+        p.putU32(0, at: 126) // user ID: V380 Pro always sends 0
+        p.putASCII(username, at: 130, max: 32) // keep the username
+        p.replaceSubrange(162..<194, with: new.prefix(32))
+        p.putU32(deviceId, at: 194)
+        let rest = Array(old.dropFirst(12).prefix(256 - 198))
+        p.replaceSubrange(198..<(198 + rest.count), with: rest)
+        return p
+    }
+
+    /// V380 Pro's GlobalDefines.changeDevPwd: passwords over 28 characters are sent as base64(md5_16).
+    static func devicePassword(_ pw: String) -> String {
+        guard pw.count > 28 else { return pw }
+        let hex = Insecure.MD5.hash(data: Data(pw.utf8)).map { String(format: "%02x", $0) }.joined()
+        let md5_16 = String(hex.dropFirst(8).prefix(16))
+        return Data(md5_16.utf8).base64EncodedString()
     }
 
     /// 16-byte random key followed by the password encrypted with the static key, then with the random key.

@@ -44,6 +44,24 @@ let listDay = option("--list"), playDay = option("--play"), light = option("--li
 let seek = option("--seek").flatMap { UInt32($0) } ?? 0
 let sub = flag("--sd"), talkTest = flag("--talk"), icsee = flag("--icsee"), remote = flag("--remote"), fallback = flag("--fallback")
 
+// --v380-pwchange-check NEWPW@file: format check for the V380 password change. Finds the V380 on the LAN,
+// sends the change with a deliberately wrong current password, and expects "wrong password" (1012).
+if let i = CommandLine.arguments.firstIndex(of: "--v380-pwchange-check"), i + 1 < CommandLine.arguments.count {
+    let newPw = (try? String(contentsOfFile: (CommandLine.arguments[i + 1] as NSString).expandingTildeInPath, encoding: .utf8))?
+        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    guard let cam = V380Discovery.find().first, let id = cam.deviceId else { fail("no V380 found on the LAN\n") }
+    let session = V380Session(config: CameraConfig(port: cam.port, deviceId: id, password: "wrong-check-\(Int.random(in: 1000...9999))"))
+    session.log = { print($0) }
+    let relays = ["159.138.42.230"] + ((try? CloudDispatch.relayIPs(deviceId: id)) ?? []).filter { $0 != "159.138.42.230" }
+    print("[check] V380 found on LAN; \(relays.count) relay(s); sending change with a wrong current password")
+    for (n, relay) in relays.prefix(4).enumerated() {
+        session.useRelay(relay)
+        do { try session.changePassword(to: newPw); print("[check] relay #\(n): UNEXPECTED, camera accepted the change; new password is in the file"); break }
+        catch { print("[check] relay #\(n): \(error)"); if case V380Error.wrongPassword = error { break } }
+    }
+    exit(0)
+}
+
 // --discover: list iCSee / XMEye cameras on the local network, then exit.
 if CommandLine.arguments.contains("--discover") {
     let t0 = Date()
