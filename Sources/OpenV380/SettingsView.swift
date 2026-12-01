@@ -149,7 +149,8 @@ struct CameraForm: View {
                       ?? String(CameraConfig.defaultICSeePort))
         _username = State(initialValue: camera?.config.username ?? "admin")
         _password = State(initialValue: camera?.config.password ?? "")
-        _remote = State(initialValue: camera?.config.remote ?? false)
+        // On for new cameras: Save reads the serial and, if the camera has no password, asks for one.
+        _remote = State(initialValue: camera?.config.remote ?? true)
         _showInGrid = State(initialValue: !(camera?.isHiddenInGrid ?? false))
         _serial = State(initialValue: camera?.config.serial ?? "")
     }

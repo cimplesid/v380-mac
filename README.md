@@ -167,7 +167,7 @@ Give the camera a **fixed IP** in your router (a DHCP reservation), so the addre
 | Username | Usually `admin` |
 | Device password | The **camera's** password, *not* your iCSee account password. Often empty on a new camera. |
 | Serial number | Leave empty: it's read from the camera on Save (or filled in by **Detect Cameras**). Type it only to add a camera remotely (see step 3). |
-| Remote access (away from home) | On, to watch from anywhere (see step 3) |
+| Remote access (away from home) | On by default, to watch from anywhere (see step 3). Turn off for local-only. |
 
 Press **Test** to check the login. With Remote access on, it checks both routes, e.g.
 "Local: OK · Remote: OK". Then press **Add** / **Save**.
