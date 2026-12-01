@@ -96,6 +96,10 @@ final class AudioPlayer {
     private var noise = false
 
     var label = "audio"
+
+    // Diagnostics: a summary every 5 s while audio arrives (no audio content is logged).
+    private var stats = (frames: 0, muted: 0, behind: 0, decoded: 0, peak: 0, codec: "")
+    private var statsSince = Date()
     /// Called on the main queue when the stream's audio turns out to be undecodable noise.
     var onNoiseDetected: (() -> Void)?
 
@@ -134,9 +138,15 @@ final class AudioPlayer {
     /// `frame.payload` is already decrypted by the protocol layer.
     func enqueue(_ frame: MediaFrame) {
         lock.lock()
-        guard !_muted, !_suppressed, !noise, let codec = frame.audioCodec else { lock.unlock(); return }
+        stats.frames += 1
+        if let codec = frame.audioCodec { stats.codec = "\(codec)" }
+        if Date().timeIntervalSince(statsSince) >= 5 {
+            Diag.log("\(label) audio: \(stats.frames) frames (\(stats.codec)), dropped muted/suppressed/noise \(stats.muted), behind \(stats.behind), decoded \(stats.decoded), peak \(stats.peak), engine \(running ? "on" : "off")")
+            stats = (0, 0, 0, 0, 0, stats.codec); statsSince = Date()
+        }
+        guard !_muted, !_suppressed, !noise, let codec = frame.audioCodec else { stats.muted += 1; lock.unlock(); return }
         // Drop audio rather than fall ever further behind the picture on a slow link.
-        if queuedSeconds > 0.8 { lock.unlock(); return }
+        if queuedSeconds > 0.8 { stats.behind += 1; lock.unlock(); return }
 
         var samples: [Int16]
         switch codec {
@@ -154,6 +164,8 @@ final class AudioPlayer {
             lock.unlock(); return
         }
 
+        stats.decoded += 1
+        stats.peak = max(stats.peak, samples.reduce(0) { max($0, abs(Int($1))) })
         // Watchdog: encrypted/undecodable audio pins to the rails; real audio rarely does.
         railedSamples += samples.reduce(0) { $0 + (abs(Int($1)) >= 32000 ? 1 : 0) }
         totalSamples += samples.count
