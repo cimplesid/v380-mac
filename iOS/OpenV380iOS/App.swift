@@ -5,6 +5,7 @@ import V380
 @main
 struct OpenV380App: App {
     @StateObject private var model = AppModel(cameras: SettingsStore.loadCameras())
+    @StateObject private var lock = AppLock()
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -18,9 +19,30 @@ struct OpenV380App: App {
     var body: some Scene {
         WindowGroup {
             RootView(model: model)
-                // Streams run only while the app is in front (like the Mac window being open).
+                .environmentObject(lock)
+                .overlay {
+                    if lock.isLocked {
+                        LockScreen(lock: lock)
+                    } else if scenePhase != .active && lock.isEnabled {
+                        // Hide the cameras in the app switcher.
+                        Color(.systemBackground).overlay(Image(systemName: "lock.fill").font(.largeTitle).foregroundStyle(.secondary))
+                    }
+                }
+                // Streams run only while the app is in front and unlocked (like the Mac window being open).
                 .onChange(of: scenePhase) { _, phase in
-                    if phase == .active { model.windowOpened() } else if phase == .background { model.windowClosed() }
+                    switch phase {
+                    case .active:
+                        lock.willBecomeActive()
+                        if !lock.isLocked { model.windowOpened() }
+                    case .background:
+                        lock.didEnterBackground()
+                        model.windowClosed()
+                    default:
+                        break
+                    }
+                }
+                .onChange(of: lock.isLocked) { _, locked in
+                    if locked { model.windowClosed() } else if scenePhase == .active { model.windowOpened() }
                 }
         }
     }
@@ -28,6 +50,7 @@ struct OpenV380App: App {
 
 struct RootView: View {
     @ObservedObject var model: AppModel
+    @EnvironmentObject private var lock: AppLock
     @State private var showSettings = false
 
     var body: some View {
@@ -49,14 +72,15 @@ struct RootView: View {
                 }
             }
         }
-        .sheet(isPresented: $showSettings) { CameraSettingsList(model: model) }
-        .onAppear { model.windowOpened() }
+        .sheet(isPresented: $showSettings) { CameraSettingsList(model: model).environmentObject(lock) }
+        .onAppear { if !lock.isLocked { model.windowOpened() } }
     }
 }
 
 /// Cameras: edit, add, reorder (drag), remove.
 struct CameraSettingsList: View {
     @ObservedObject var model: AppModel
+    @EnvironmentObject private var lock: AppLock
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -83,6 +107,11 @@ struct CameraSettingsList: View {
                         CameraFormScreen(model: model, camera: nil)
                     } label: {
                         Label("Add Camera", systemImage: "plus")
+                    }
+                }
+                Section {
+                    NavigationLink { AppLockSettings(lock: lock) } label: {
+                        LabeledContent { Text(lock.isEnabled ? "On" : "Off") } label: { Label("App Lock", systemImage: "lock") }
                     }
                 }
                 Section {

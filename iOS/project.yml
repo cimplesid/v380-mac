@@ -59,4 +59,5 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: "OpenV380 finds and connects to your cameras on this Wi-Fi network."
+        INFOPLIST_KEY_NSFaceIDUsageDescription: "Unlock OpenV380 with Face ID if you forget your pattern."
         INFOPLIST_KEY_NSMicrophoneUsageDescription: "OpenV380 sends your voice to the camera's speaker while you hold Talk."
