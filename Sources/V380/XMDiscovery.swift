@@ -9,7 +9,7 @@ public struct DiscoveredCamera: Identifiable, Hashable {
     public let port: UInt16
     /// iCSee: from the broadcast search only (cameras found by the port scan have just an address).
     public let name: String?
-    public let serial: String?
+    public var serial: String?
     public let mac: String?
     /// V380: the Device ID the camera announces.
     public var deviceId: UInt32? = nil

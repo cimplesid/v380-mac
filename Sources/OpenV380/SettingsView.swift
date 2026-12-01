@@ -324,11 +324,29 @@ struct CameraForm: View {
 
     private func detect() {
         detecting = true; testResult = nil
+        let saved = others + (camera.map { [$0] } ?? [])
         DispatchQueue.global().async {
-            let found = CameraDiscovery.find()
+            let found = CameraDiscovery.find().map { Self.withSerial($0, from: saved) }
             Diag.log("settings: detect found \(found.count) camera(s)")
             DispatchQueue.main.async { detecting = false; detected = found }
         }
+    }
+
+    /// Some iCSee firmware ignores the search, so it's found by address only. An address can pass to another
+    /// camera, so before labelling it "already added", read its real serial with the login of each saved camera
+    /// at that address (one login attempt each).
+    private static func withSerial(_ found: DiscoveredCamera, from saved: [SavedCamera]) -> DiscoveredCamera {
+        guard found.kind == .icsee, found.serial == nil else { return found }
+        for camera in saved where camera.config.kind == .icsee && camera.config.host == found.host {
+            var config = camera.config
+            config.port = found.port
+            if let serial = try? XMSession.fetchSerial(config) {
+                var known = found
+                known.serial = serial
+                return known
+            }
+        }
+        return found
     }
 
     private func pick(_ found: DiscoveredCamera) {
@@ -633,8 +651,11 @@ struct DetectedList: View {
         }
         var parts = ["iCSee", c.port == CameraConfig.defaultICSeePort ? c.host : "\(c.host):\(c.port)"]
         let sameCamera = { (config: CameraConfig) -> Bool in
-            config.kind == .icsee && (c.serial != nil && !config.serial.isEmpty
-                ? config.serial.caseInsensitiveCompare(c.serial!) == .orderedSame : config.host == c.host)
+            guard config.kind == .icsee else { return false }
+            if let serial = c.serial, !config.serial.isEmpty { return config.serial.caseInsensitiveCompare(serial) == .orderedSame }
+            // Serial unknown here but known for the saved camera: the address may have passed to another camera.
+            if c.serial == nil && !config.serial.isEmpty { return false }
+            return config.host == c.host
         }
         if let added = others.first(where: { sameCamera($0.config) }) {
             parts.append("already added as “\(added.name)”")
