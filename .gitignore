@@ -18,3 +18,7 @@ xcuserdata/
 # Local probe/capture output
 *.h26x
 *.bin
+
+# iOS app: generated project and local signing
+iOS/*.xcodeproj/
+iOS/Signing.xcconfig

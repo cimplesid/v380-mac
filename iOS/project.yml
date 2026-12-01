@@ -1,0 +1,51 @@
+# Generates OpenV380iOS.xcodeproj:  cd iOS && xcodegen
+# Signing: copy Signing.xcconfig.example to Signing.xcconfig and set your team ID (not committed).
+name: OpenV380iOS
+options:
+  bundleIdPrefix: com.openv380
+  deploymentTarget:
+    iOS: "17.0"
+packages:
+  OpenV380:
+    path: ..
+configFiles:
+  Debug: Signing.xcconfig
+  Release: Signing.xcconfig
+targets:
+  OpenV380iOS:
+    type: application
+    platform: iOS
+    sources:
+      - path: OpenV380iOS
+      # Shared with the Mac app: models, controllers, Keychain storage, audio/video decoding, the camera form.
+      - path: ../Sources/OpenV380/AppModel.swift
+      - path: ../Sources/OpenV380/LiveController.swift
+      - path: ../Sources/OpenV380/PlaybackController.swift
+      - path: ../Sources/OpenV380/ClipExporter.swift
+      - path: ../Sources/OpenV380/AudioPlayer.swift
+      - path: ../Sources/OpenV380/MicrophoneCapture.swift
+      - path: ../Sources/OpenV380/VideoRenderer.swift
+      - path: ../Sources/OpenV380/Settings.swift
+      - path: ../Sources/OpenV380/SettingsView.swift
+      - path: ../Sources/OpenV380/Diagnostics.swift
+      - path: ../Sources/OpenV380/AppVersion.swift
+    dependencies:
+      - package: OpenV380
+        product: V380
+    settings:
+      base:
+        PRODUCT_NAME: OpenV380
+        PRODUCT_BUNDLE_IDENTIFIER: com.openv380.ios
+        MARKETING_VERSION: "1.2.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: OpenV380
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: "OpenV380 finds and connects to your cameras on this Wi-Fi network."
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "OpenV380 sends your voice to the camera's speaker while you hold Talk."

@@ -1,7 +1,12 @@
+#if os(macOS)
 import ServiceManagement
+#else
+import UIKit
+#endif
 import SwiftUI
 import V380
 
+#if os(macOS)
 /// Settings window: the camera list (add, edit, remove) and general options. With no cameras yet,
 /// it is just the form for the first one.
 struct SettingsView: View {
@@ -106,6 +111,8 @@ struct SettingsView: View {
         }
     }
 }
+
+#endif
 
 /// Name and login for one camera, with Test / Save / Remove.
 struct CameraForm: View {
@@ -587,6 +594,7 @@ struct CameraForm: View {
     }
 }
 
+#if os(macOS)
 struct GeneralSettings: View {
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var cacheMessage: String?
@@ -616,6 +624,8 @@ struct GeneralSettings: View {
         cacheMessage = "Cleared \(mb)"
     }
 }
+
+#endif
 
 /// Asks for a password for an iCSee camera that has none, and sets it on the camera.
 struct SetPasswordSheet: View {
@@ -677,7 +687,10 @@ struct SetPasswordSheet: View {
                     SecureField("Repeat password", text: $second)
                 }
                 HStack {
-                    Toggle("Show passwords", isOn: $reveal).toggleStyle(.checkbox)
+                    Toggle("Show passwords", isOn: $reveal)
+                        #if os(macOS)
+                        .toggleStyle(.checkbox)
+                        #endif
                     Spacer()
                 }
             }
@@ -688,8 +701,12 @@ struct SetPasswordSheet: View {
                 if let generated {
                     Text(generated).font(.body.monospaced()).textSelection(.enabled).lineLimit(1)
                     Button(copied ? "Copied" : "Copy") {
+                        #if os(macOS)
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(generated, forType: .string)
+                        #else
+                        UIPasteboard.general.string = generated
+                        #endif
                         copied = true
                     }
                 }

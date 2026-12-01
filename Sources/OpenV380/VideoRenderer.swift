@@ -1,5 +1,9 @@
 import AVFoundation
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import CoreMedia
 import SwiftUI
 
@@ -151,6 +155,7 @@ final class AnnexBConverter {
     }
 }
 
+#if os(macOS)
 /// Hosts an AVSampleBufferDisplayLayer (hardware decode) with digital zoom + pan.
 /// Pinch or scroll to zoom, drag to pan when zoomed, double-click to reset.
 final class VideoLayerView: NSView {
@@ -286,6 +291,8 @@ final class VideoLayerView: NSView {
     }
 }
 
+#endif
+
 /// Receives frames from any thread and shows them.
 final class VideoRenderer {
     let view = VideoLayerView()
@@ -312,7 +319,12 @@ final class VideoRenderer {
     /// Whether the video view is on screen, for diagnostics (e.g. after reordering the grid). Main thread only.
     var attachmentDescription: String {
         guard let window = view.window else { return "detached" }
-        return "shown=\(window.isVisible && !view.isHiddenOrHasHiddenAncestor) \(Int(view.bounds.width))x\(Int(view.bounds.height))"
+        #if os(macOS)
+        let shown = window.isVisible && !view.isHiddenOrHasHiddenAncestor
+        #else
+        let shown = !window.isHidden && !view.isHidden
+        #endif
+        return "shown=\(shown) \(Int(view.bounds.width))x\(Int(view.bounds.height))"
     }
 
     func enqueue(_ annexB: [UInt8], isKeyFrame: Bool) {
@@ -340,6 +352,7 @@ final class VideoRenderer {
     }
 }
 
+#if os(macOS)
 /// Holds a renderer's video view. A camera's video moves between surfaces (its tab ↔ a grid tile): the surface
 /// that appeared last owns it, and a surface being torn down never takes it back from another.
 final class VideoHostView: NSView {
@@ -395,3 +408,5 @@ struct VideoSurface: NSViewRepresentable {
         nsView.detachIfOwner()
     }
 }
+
+#endif
