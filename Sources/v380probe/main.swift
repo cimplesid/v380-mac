@@ -42,6 +42,11 @@ func fail(_ message: String) -> Never {
 
 let listDay = option("--list"), playDay = option("--play"), light = option("--light"), ptz = option("--ptz")
 let seek = option("--seek").flatMap { UInt32($0) } ?? 0
+// --audio-dump FILE: every audio frame's payload (as delivered: decrypted), each as u32 LE length + bytes.
+let audioDump: FileHandle? = option("--audio-dump").flatMap { path in
+    FileManager.default.createFile(atPath: path, contents: nil)
+    return FileHandle(forWritingAtPath: path)
+}
 let sub = flag("--sd"), talkTest = flag("--talk"), icsee = flag("--icsee"), remote = flag("--remote"), fallback = flag("--fallback")
 
 // --v380-pwchange-check NEWPW@file: format check for the V380 password change. Finds the V380 on the LAN,
@@ -127,8 +132,11 @@ if icsee {
         if fallback { config.host = "192.0.2.1"; print("[remote] LAN address replaced with an unreachable one") }
     }
 } else {
-    guard args.count >= 2, let deviceId = UInt32(args[0]) else { fail(usage) }
-    config = CameraConfig(deviceId: deviceId, password: args[1], hd: !sub)
+    // "lan" as the device ID: the V380 found by the LAN search (keeps the ID off the command line).
+    var deviceId = UInt32(args.first ?? "")
+    if args.first == "lan" { deviceId = V380Discovery.find().first?.deviceId }
+    guard args.count >= 2, let deviceId else { fail(usage) }
+    config = CameraConfig(deviceId: deviceId, password: password(args[1]), hd: !sub)
     args.removeFirst(2)
 }
 let seconds = args.count > 0 ? Double(args[0]) ?? 10 : 10
@@ -218,7 +226,8 @@ do {
     if let playDay {
         let (y, m, d) = day(playDay)
         let all = try session.listRecordings(year: y, month: m, day: d)
-        guard let first = all.first(where: { $0.end > $0.start + seek }) else { fail("no recording that day longer than \(seek)s\n") }
+        let latest = CommandLine.arguments.contains("--latest")
+        guard let first = latest ? all.last : all.first(where: { $0.end > $0.start + seek }) else { fail("no recording that day longer than \(seek)s\n") }
         _ = try session.startPlayback(first, from: first.start + seek)
     } else {
         let info = try session.startLive()
@@ -242,6 +251,10 @@ do {
             out.write(Data(frame.payload))
         } else {
             audioFrames += 1
+            if let audioDump {
+                var n = UInt32(frame.payload.count).littleEndian
+                audioDump.write(Data(bytes: &n, count: 4)); audioDump.write(Data(frame.payload))
+            }
             if audioSample.isEmpty { audioSample = Array(frame.payload.prefix(24)); print("[audio] first \(frame.audioCodec.map { "\($0)" } ?? "?") len=\(frame.payload.count) head=\(audioSample.map { String(format: "%02x", $0) }.joined())") }
         }
         if Date().timeIntervalSince(started) > seconds + 3 { session.cancel() }

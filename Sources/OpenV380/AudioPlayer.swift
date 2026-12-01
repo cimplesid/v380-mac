@@ -26,6 +26,22 @@ struct IMAADPCMDecoder {
         return Int16(predictor)
     }
 
+    /// One self-contained block (newer V380 cameras): int16 LE starting sample, step index, a zero byte, then
+    /// nibbles low first. Verified on a camera: each block's end state matches the next block's header.
+    static func decodeBlock(_ bytes: [UInt8]) -> [Int16] {
+        guard bytes.count > 4 else { return [] }
+        var d = IMAADPCMDecoder()
+        d.predictor = Int32(Int16(bitPattern: UInt16(bytes[0]) | UInt16(bytes[1]) << 8))
+        d.stepIndex = min(Int32(bytes[2]), 88)
+        var out = [Int16]()
+        out.reserveCapacity((bytes.count - 4) * 2)
+        for b in bytes[4...] {
+            out.append(d.expand(b & 0x0F))
+            out.append(d.expand(b >> 4))
+        }
+        return out
+    }
+
     mutating func decode(_ bytes: [UInt8]) -> [Int16] {
         var out = [Int16]()
         out.reserveCapacity(bytes.count * 2)
@@ -132,6 +148,8 @@ final class AudioPlayer {
             samples = frame.payload.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
         case .imaADPCM:
             samples = adpcm.decode(frame.payload)
+        case .imaADPCMBlock:
+            samples = IMAADPCMDecoder.decodeBlock(frame.payload)
         case .unsupported:
             lock.unlock(); return
         }

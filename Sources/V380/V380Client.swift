@@ -124,6 +124,9 @@ public enum MediaKind { case video, audio }
 
 public enum AudioCodec {
     case imaADPCM   // 8 kHz mono, high nibble first (FFmpeg adpcm_ima_ws)
+    /// 8 kHz mono IMA ADPCM in self-contained blocks: 4-byte header (int16 sample, step index, 0), then
+    /// nibbles low first (WAV style). Newer V380 cameras, after AES decryption.
+    case imaADPCMBlock
     case alaw       // G.711 A-law, 8 kHz mono
     case mulaw      // G.711 µ-law, 8 kHz mono
     case pcm16      // 8 kHz mono, little-endian
@@ -165,6 +168,8 @@ public final class V380Session: CameraSession {
 
     /// The V380 cloud relay this session streams through (set by `connect()`).
     public private(set) var relayIP = ""
+    /// Byte 23 of the stream reply: the camera's audio sample bits.
+    public private(set) var streamAudioBits: UInt8 = 0
     /// The username the last successful login used (the saved one, or the device ID for some cameras).
     public private(set) var loginUsername: String?
 
@@ -573,7 +578,9 @@ public final class V380Session: CameraSession {
 
         // The actual frame size is re-derived from the H.26x stream, so defaults are fine here.
         let info = StreamInfo(width: 1280, height: 720, deviceVersion: deviceVersion, communicationVersion: 0)
-        log("[stream] cloud login ok")
+        // Byte 23: audio sample bits (16 = IMA-ADPCM blocks on newer cameras, per github.com/gwabbey/v380-pro).
+        streamAudioBits = resp.count > 23 ? resp[23] : 0
+        log("[stream] cloud login ok (\(resp.count)-byte reply, audio byte23=\(streamAudioBits), bytes20-27=\(Array(resp.dropFirst(20).prefix(8)).hex))")
         var start = [UInt8](repeating: 0, count: 256)
         start.putU32(303, at: 0)
         start.putU16(0x3001, at: 4)
@@ -661,6 +668,15 @@ public final class V380Session: CameraSession {
                 guard cur == total - 1 else { continue }
                 defer { audio.removeAll(keepingCapacity: true); nextAudioFragment = -1 }
                 guard audio.count > 20 else { continue }
+                if decrypt && audio.count >= 16 + 32 {
+                    // Newer cameras: a 16-byte header, then the AES-ECB-encrypted ADPCM block (256 bytes seen),
+                    // decrypted with the session's media key.
+                    var body = Array(audio[16...])
+                    aesECB(CCOperation(kCCDecrypt), key: mediaKey, data: &body, offset: 0, count: body.count / 16 * 16)
+                    onFrame(MediaFrame(kind: .audio, audioCodec: .imaADPCMBlock, isKeyFrame: false, timestamp: audio.u64(8),
+                                       frameRate: audio.u16(6), payload: body))
+                    continue
+                }
                 // Live 0x16 audio is IMA ADPCM with a 20-byte header (may be encrypted on some firmware).
                 onFrame(MediaFrame(kind: .audio, audioCodec: .imaADPCM, isKeyFrame: false, timestamp: audio.u64(8),
                                    frameRate: audio.u16(6), payload: Array(audio[20...])))

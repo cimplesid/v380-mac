@@ -237,7 +237,10 @@ extension V380Session {
             case 21:
                 onFrame(MediaFrame(kind: .audio, audioCodec: .pcm16, isKeyFrame: false, timestamp: timestamp, frameRate: 0, payload: decryptMedia(body)))
             case 22:
-                onFrame(MediaFrame(kind: .audio, audioCodec: .imaADPCM, isKeyFrame: false, timestamp: timestamp, frameRate: 0, payload: decryptMedia(body)))
+                // Encrypted firmware records the same self-contained ADPCM blocks as live (verified: every block's
+                // end state matches the next block's header).
+                let codec: AudioCodec = usesEncryptedMedia ? .imaADPCMBlock : .imaADPCM
+                onFrame(MediaFrame(kind: .audio, audioCodec: codec, isKeyFrame: false, timestamp: timestamp, frameRate: 0, payload: decryptMedia(body)))
             case 24, 25, 26:
                 onFrame(MediaFrame(kind: .audio, audioCodec: .unsupported(type), isKeyFrame: false, timestamp: timestamp, frameRate: 0, payload: body))
             default:
