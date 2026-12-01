@@ -86,6 +86,7 @@ struct CameraSettingsList: View {
                     }
                 }
                 Section {
+                    NavigationLink { LogView() } label: { Label("Connection Log", systemImage: "doc.text.magnifyingglass") }
                     LabeledContent("Version", value: AppVersion.description)
                 }
             }

@@ -22,3 +22,4 @@ xcuserdata/
 # iOS app: generated project and local signing
 iOS/*.xcodeproj/
 iOS/Signing.xcconfig
+iOS/OpenV380iOS/Info.plist

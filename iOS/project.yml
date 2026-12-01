@@ -29,6 +29,16 @@ targets:
       - path: ../Sources/OpenV380/SettingsView.swift
       - path: ../Sources/OpenV380/Diagnostics.swift
       - path: ../Sources/OpenV380/AppVersion.swift
+    info:
+      # Generated from here (git-ignored); merged with the INFOPLIST_KEY_ settings below.
+      path: OpenV380iOS/Info.plist
+      properties:
+        # V380's relay dispatch (dispa1.av380.net) is plain HTTP, which iOS blocks unless excepted.
+        NSAppTransportSecurity:
+          NSExceptionDomains:
+            av380.net:
+              NSIncludesSubdomains: true
+              NSExceptionAllowsInsecureHTTPLoads: true
     dependencies:
       - package: OpenV380
         product: V380
